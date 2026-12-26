@@ -1237,13 +1237,18 @@ selects its foreground using the browser's color scheme. The ICO frames
 (16, 24 and 32 px) and the 180 px Apple touch icon rasterize this SVG with the
 dark palette on a navy background so each icon has a predictable contrast.
 
+## Preserve provider-configured permissions across agent sessions
 
-## Reapply the configured Codex permission profile on resume
+The orchestrator respects the selected execution provider's configured security
+policy when starting or resuming a headless agent session. The provider enforces
+the policy at runtime. The dispatcher handles operation failures through its
+existing recovery flow.
 
-Codex can retain a thread's saved permissions when it resumes. The headless
-adapter reads the effective `default_permissions` through Codex and explicitly
-selects it on each launch. This keeps local account configuration as the source
-of truth and avoids overriding its filesystem and network rules with legacy
-sandbox flags. The legacy mapping remains available when the account has no
-selected profile. See [PR #193](https://github.com/spacory/spacory/pull/193) for
-the resolution failure that motivated this change.
+Codex can retain a thread's saved permissions when it resumes. The Codex
+adapter reads the effective `default_permissions` from Codex and explicitly
+selects the profile at launch so both fresh and resumed sessions use the
+configured policy. Accounts without a selected profile keep the legacy
+network-enabled workspace-write mapping. Codex launches in `acceptEdits`
+mode keep `approval_policy=never`. The resolution failure that motivated this
+decision occurred when legacy sandbox flags displaced the native profile and
+its Git write grants. See [PR #193](https://github.com/spacory/spacory/pull/193).
