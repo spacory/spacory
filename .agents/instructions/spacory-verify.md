@@ -1,0 +1,1 @@
+../skills/spacory-verify/SKILL.md

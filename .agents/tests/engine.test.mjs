@@ -959,7 +959,7 @@ test("installer requires an explicit account; link/copy installation is isolated
   assert.deepEqual(f.calls(), []);
 });
 
-test("Claude discovers the shared skills through relative directory links", () => {
+test("Claude skills and legacy Codex contract paths link to the canonical skills", () => {
   for (const name of [
     "product-agent",
     "engineer-agent",
@@ -967,12 +967,17 @@ test("Claude discovers the shared skills through relative directory links", () =
     "spacory-verify",
     "spacory-notify",
   ]) {
-    const link = path.join(root, ".claude/skills", name);
-    assert.ok(!path.isAbsolute(readlinkSync(link)));
-    assert.equal(
-      realpathSync(path.join(link, "SKILL.md")),
-      path.join(root, ".agents/skills", name, "SKILL.md"),
+    const claudeLink = path.join(root, ".claude/skills", name);
+    const legacyCodexLink = path.join(
+      root,
+      ".agents/instructions",
+      `${name}.md`,
     );
+    const canonical = path.join(root, ".agents/skills", name, "SKILL.md");
+    assert.ok(!path.isAbsolute(readlinkSync(claudeLink)));
+    assert.ok(!path.isAbsolute(readlinkSync(legacyCodexLink)));
+    assert.equal(realpathSync(path.join(claudeLink, "SKILL.md")), canonical);
+    assert.equal(realpathSync(legacyCodexLink), canonical);
   }
 });
 

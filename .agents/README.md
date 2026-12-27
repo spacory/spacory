@@ -333,7 +333,9 @@ or symlinks cause the whole preflight to fail before either prompt is installed.
 Use `--force` (optionally with `--copy`) to explicitly replace those destinations.
 Symlink targets are never overwritten, and directories are never replaced. A
 symlinked `prompts` directory is refused, even with `--force`. The interactive
-prompt files reference the same canonical Markdown contracts.
+prompt files reference the same canonical Markdown contracts. Prompts installed
+with `--copy` before the skills moved still work after updating the checkout
+because `.agents/instructions/<name>.md` links to the canonical skill files.
 
 ### Editing shared skills
 

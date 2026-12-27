@@ -1,0 +1,1 @@
+../skills/product-agent/SKILL.md

@@ -1,0 +1,1 @@
+../skills/spacory-notify/SKILL.md

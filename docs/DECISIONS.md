@@ -190,9 +190,11 @@ and task. Reviewer also includes the Engineer contract it references. Missing,
 empty, unreadable, or ambiguous contract selection fails before a CLI process.
 This replaces the earlier generic note asking the model to find skill files.
 Interactive Codex prompt files remain optional references to the same contracts;
-their installer never starts an agent and requires `--force` to replace unrelated
-files/symlinks. It unlinks symlinks rather than overwriting their targets, refuses
-directories, and preflights both prompt destinations before installation.
+relative file symlinks at the former instruction paths keep pre-upgrade prompt
+copies valid across checkout updates. The installer never starts an agent and
+requires `--force` to replace unrelated files/symlinks. It unlinks symlinks
+rather than overwriting their targets, refuses directories, and preflights both
+prompt destinations before installation.
 
 **Explicit provider, model, and account selection.** Provider and model each
 resolve from role+mode to role to global settings. `SPACORY_AGENT_PROVIDER`
