@@ -258,7 +258,6 @@ function fixture(t, overrides = {}, options = {}) {
   mkdirSync(bin);
   mkdirSync(path.join(root, ".git"));
   mkdirSync(path.join(dir, "logs"));
-  copyFileSync(path.join(scripts, "engine.sh"), path.join(dir, "engine.sh"));
   cpSync(path.join(scripts, "bin"), path.join(dir, "bin"), { recursive: true });
   cpSync(path.join(scripts, "providers"), path.join(dir, "providers"), {
     recursive: true,
@@ -269,7 +268,9 @@ function fixture(t, overrides = {}, options = {}) {
       `${JSON.stringify(options.usage)}\n`,
     );
   for (const filename of [
+    "contracts.sh",
     "dispatch.sh",
+    "engine.sh",
     "github.sh",
     "pr-dispatch.sh",
     "pr-state.mjs",

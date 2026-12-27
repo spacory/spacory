@@ -239,9 +239,14 @@ test("Claude keeps exact output and raw exit status with the MCP restriction", (
     MOCK_STDERR: "warning\n",
   });
   assert.equal(r.status, 0);
-  assert.deepEqual(f.calls()[0].args, [
-    "-p",
-    "/engineer-agent implement 14\n\ntask with 'quotes'\nnext line",
+  const [flag, prompt, ...options] = f.calls()[0].args;
+  assert.equal(flag, "-p");
+  assert.ok(
+    prompt.endsWith(
+      "/engineer-agent implement 14\n\ntask with 'quotes'\nnext line",
+    ),
+  );
+  assert.deepEqual(options, [
     "--append-system-prompt-file",
     f.shim,
     "--permission-mode",
@@ -255,8 +260,8 @@ test("Claude keeps exact output and raw exit status with the MCP restriction", (
   assert.deepEqual(r.result, [
     "claude",
     "sonnet",
-    "",
-    "",
+    "engineer",
+    "implement",
     "success",
     "0",
     "answer\n\n",
@@ -623,42 +628,94 @@ test("success is not confused with diagnostic-like agent prose; stdout failures 
   );
 });
 
-for (const [runner, modes] of [
-  ["engineer", ["implement", "review", "resolve", "reconcile", "clarify"]],
-  ["product", ["cycle", "acceptance", "clarify", "triage"]],
-]) {
-  for (const mode of modes) {
-    test(`${runner} ${mode}: legacy entry point uses configured role with mocked processes only`, () => {
+const conventions = "skills/spacory-conventions/SKILL.md";
+const verify = "skills/spacory-verify/SKILL.md";
+const notify = "skills/spacory-notify/SKILL.md";
+const memory = "skills/product-agent/references/memory.md";
+const issueWriting = "skills/product-agent/references/issue-writing.md";
+const reviewer = "instructions/reviewer.md";
+const modeContracts = [
+  ["product", "cycle", [memory, issueWriting, conventions, verify]],
+  ["product", "acceptance", [conventions]],
+  ["product", "clarify", [memory]],
+  ["product", "triage", [memory, issueWriting, conventions, verify]],
+  ["engineer", "implement", [conventions, verify]],
+  ["engineer", "review", [reviewer, conventions, verify]],
+  ["engineer", "resolve", [conventions, verify]],
+  ["engineer", "reconcile", [conventions, verify]],
+  ["engineer", "clarify", [conventions]],
+];
+
+function assertContracts(prompt, runner, mode, extras) {
+  const skill = `skills/${runner}-agent`;
+  const paths = [
+    `${skill}/SKILL.md`,
+    `${skill}/references/${mode}.md`,
+    ...extras,
+    notify,
+  ];
+  assert.deepEqual(
+    [...prompt.matchAll(/^BEGIN \.agents\/([^\n]+\.md)$/gm)].map(
+      (match) => match[1],
+    ),
+    paths,
+  );
+  for (const file of paths) {
+    const content = readFileSync(
+      path.join(root, ".agents", file),
+      "utf8",
+    ).trimEnd();
+    assert.ok(
+      prompt.includes(`BEGIN .agents/${file}\n${content}\nEND .agents/${file}`),
+      file,
+    );
+  }
+  const role = mode === "review" ? "reviewer" : runner;
+  assert.ok(prompt.includes(`role=${role} mode=${mode}`));
+}
+
+for (const [runner, mode, extras] of modeContracts) {
+  for (const provider of ["claude", "codex"]) {
+    test(`${runner} ${mode}: the ${provider} runner sends exactly the selected contracts`, () => {
       const f = fixture();
-      const args = mode === "cycle" ? [] : [mode, "14"];
+      const args =
+        mode === "cycle" ? [] : mode === "implement" ? ["14"] : [mode, "14"];
+      const mockExit = mode === "cycle" || mode === "implement" ? 19 : 0;
       const r = spawnSync(
         "/bin/bash",
         [path.join(root, `.agents/run-${runner}.sh`), ...args],
         {
-          cwd: root,
-          env: { ...f.env, SPACORY_REVIEWER_PROVIDER: "codex" },
+          cwd: f.dir,
+          env: {
+            ...f.env,
+            SPACORY_AGENT_ENGINE: provider,
+            MOCK_EXIT: String(mockExit),
+          },
           encoding: "utf8",
           timeout: 10000,
         },
       );
-      assert.equal(r.status, 0, r.stderr);
-      const call = f
+      assert.equal(r.status, mockExit, r.stderr);
+      const call = f.calls().find((c) => c.cli === provider);
+      assert.ok(call);
+      const prompt = call.args[1];
+      assertContracts(prompt, runner, mode, extras);
+      assert.ok(
+        prompt.includes(
+          `\n/${runner}-agent ${mode}${mode === "cycle" ? "" : " 14"}\n`,
+        ),
+      );
+      const fetches = f
         .calls()
-        .find((c) => c.cli === "claude" || c.cli === "codex");
-      assert.equal(call.cli, mode === "review" ? "codex" : "claude");
-      assert.ok(call.args[1].includes(`/${runner}-agent ${mode}`));
-      const gitCommands = f.calls().filter((c) => c.cli === "git");
-      const fetches = gitCommands.filter((c) => c.args[2] === "fetch");
+        .filter((c) => c.cli === "git" && c.args[2] === "fetch");
       if (mode === "review" || mode === "acceptance") {
         assert.equal(fetches.length, 1);
         assert.equal(fetches[0].args.at(-1), "refs/pull/14/head");
-        assert.ok(call.args[1].includes(`**Head:** ${"a".repeat(40)}`));
-        assert.ok(
-          call.args[1].includes(`${"c".repeat(40)}...${"a".repeat(40)}`),
-        );
+        assert.ok(prompt.includes(`**Head:** ${"a".repeat(40)}`));
+        assert.ok(prompt.includes(`${"c".repeat(40)}...${"a".repeat(40)}`));
         assert.ok(
           f.calls().findIndex((c) => c.args[2] === "fetch") <
-            f.calls().findIndex((c) => c.cli === call.cli),
+            f.calls().findIndex((c) => c.cli === provider),
         );
       } else {
         assert.deepEqual(fetches, []);
@@ -769,6 +826,44 @@ for (const [role, mode] of [
       /^spacory-agent-worktrees\//,
     );
     assert.ok(!f.calls().some((c) => c.cli === "codex" || c.cli === "claude"));
+  });
+}
+
+for (const [runner, mode, provider, extras] of [
+  ["engineer", "review", "claude", [reviewer, conventions, verify]],
+  ["product", "acceptance", "codex", [conventions]],
+]) {
+  test(`${provider} receives ${mode} instructions in the isolated worktree`, () => {
+    const f = fixture();
+    const r = spawnSync(
+      "/bin/bash",
+      [path.join(root, `.agents/run-${runner}.sh`), mode, "14"],
+      {
+        cwd: root,
+        env: {
+          ...f.env,
+          SPACORY_AGENT_ISOLATED: "",
+          SPACORY_AGENT_ENGINE: provider,
+        },
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const fetch = f.calls().find((c) => c.args.at(-1) === "refs/pull/14/head");
+    assert.match(
+      path.relative(f.dir, fetch.args[1]),
+      /^spacory-agent-worktrees\//,
+    );
+    const invocation = f.calls().find((c) => c.cli === provider);
+    assertContracts(invocation.args[1], runner, mode, extras);
+    if (provider === "codex") {
+      assert.equal(
+        invocation.args[invocation.args.indexOf("-C") + 1],
+        fetch.args[1],
+      );
+    }
+    assert.ok(!existsSync(fetch.args[1]));
   });
 }
 
@@ -981,6 +1076,54 @@ test("Claude skills and legacy Codex contract paths link to the canonical skills
   }
 });
 
+test("interactive entry points resolve each mode and its linked contracts", () => {
+  for (const [runner, mode, extras] of modeContracts) {
+    const skill = `${runner}-agent`;
+    const base = path.join(root, ".agents/skills", skill);
+    const claude = path.join(root, ".claude/skills", skill);
+    const ref = `references/${mode}.md`;
+    const codex = readFileSync(
+      path.join(root, ".agents/codex/prompts", `${skill}.md`),
+      "utf8",
+    );
+    assert.ok(codex.includes(`.agents/skills/${skill}/SKILL.md`));
+    assert.ok(codex.includes("$ARGUMENTS"));
+    assert.equal(realpathSync(path.join(claude, ref)), path.join(base, ref));
+
+    // Both interactive entry points follow links from the canonical SKILL.md.
+    const roleFile = path.join(base, "SKILL.md");
+    const notifyFile = path.join(root, ".agents", notify);
+    const roleText = readFileSync(roleFile, "utf8");
+    assert.ok(roleText.includes(`[${mode}](${ref})`));
+    assert.ok(roleText.includes(path.relative(base, notifyFile)));
+    const pending = [path.join(base, ref)];
+    const seen = new Set([...pending, roleFile, notifyFile]);
+    while (pending.length) {
+      const current = pending.pop();
+      const content = readFileSync(current, "utf8");
+      for (const [, link] of content.matchAll(
+        /\]\(([^)#]+\.md)(?:#[^)]*)?\)/g,
+      )) {
+        const target = path.resolve(path.dirname(current), link);
+        assert.ok(existsSync(target), `${current} links to missing ${target}`);
+        if (seen.has(target) || !target.startsWith(path.join(root, ".agents/")))
+          continue;
+        seen.add(target);
+        pending.push(target);
+      }
+    }
+    assert.deepEqual(
+      [...seen].sort(),
+      [
+        roleFile,
+        path.join(base, ref),
+        notifyFile,
+        ...extras.map((file) => path.join(root, ".agents", file)),
+      ].sort(),
+    );
+  }
+});
+
 test("generated provider command rules match the command policy", () => {
   const r = spawnSync(
     process.execPath,
@@ -1003,42 +1146,6 @@ test("legacy engine selection can change between launches in the same shell", ()
     ["claude", "codex"],
   );
 });
-
-for (const provider of ["claude", "codex"]) {
-  test(`${provider} receives role instructions from both headless runners and propagates exits`, () => {
-    for (const runner of ["engineer", "product"]) {
-      const f = fixture();
-      const r = spawnSync(
-        "/bin/bash",
-        [
-          path.join(root, `.agents/run-${runner}.sh`),
-          ...(runner === "engineer" ? ["14"] : []),
-        ],
-        {
-          env: { ...f.env, SPACORY_AGENT_ENGINE: provider, MOCK_EXIT: "19" },
-          encoding: "utf8",
-          timeout: 10000,
-        },
-      );
-      assert.equal(r.status, 19, r.stderr);
-      const invocation = f.calls().find((call) => call.cli === provider);
-      assert.ok(invocation);
-      const prompt = invocation.args[1];
-      const task =
-        runner === "engineer"
-          ? "/engineer-agent implement 14"
-          : "/product-agent cycle";
-      if (provider === "claude") {
-        assert.ok(prompt.startsWith(task));
-      } else {
-        assert.ok(prompt.includes(task));
-        assert.ok(
-          prompt.includes(`BEGIN .agents/skills/${runner}-agent/SKILL.md`),
-        );
-      }
-    }
-  });
-}
 
 test("stdout and stderr stream before the mock CLI is allowed to finish", async () => {
   const f = fixture();
@@ -1162,83 +1269,81 @@ test("stream capture quotes agent text as data and cleans up after setup failure
   );
 });
 
-for (const [role, mode, contracts] of [
-  ["product", "triage", ["skills/product-agent/SKILL.md"]],
-  ["engineer", "implement", ["skills/engineer-agent/SKILL.md"]],
-  [
-    "reviewer",
-    "review",
-    ["instructions/reviewer.md", "skills/engineer-agent/SKILL.md"],
-  ],
-]) {
-  test(`Codex embeds the exact ${role} and shared contracts independently of cwd`, () => {
+for (const provider of ["claude", "codex"]) {
+  test(`${provider}: explicit role and mode select contracts independently of cwd and task text`, () => {
     const f = fixture();
-    const r = launch(
-      f,
-      { SPACORY_AGENT_ENGINE: "codex" },
-      `configure_agent ${role} ${mode}\ncd "$TMPDIR"`,
+    const r = f.run(
+      `configure_agent product clarify
+cd "$TMPDIR"
+launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
+      { SPACORY_AGENT_ENGINE: provider },
+      [f.shim],
     );
     assert.equal(r.status, 0, r.stderr);
-    const prompt = f.calls()[0].args[1];
-    const expected = [
-      ...contracts,
-      "skills/spacory-conventions/SKILL.md",
-      "skills/spacory-verify/SKILL.md",
-      "skills/spacory-notify/SKILL.md",
-    ];
-    assert.deepEqual(
-      [...prompt.matchAll(/BEGIN \.agents\/([^\n]+\.md)/g)].map(
-        (match) => match[1],
-      ),
-      expected,
-    );
-    for (const contract of expected) {
-      const content = readFileSync(
-        path.join(root, `.agents/${contract}`),
-        "utf8",
-      ).trimEnd();
-      assert.ok(
-        prompt.includes(
-          `BEGIN .agents/${contract}\n${content}\nEND .agents/${contract}`,
-        ),
-      );
-    }
-    assert.ok(prompt.includes(`role=${role} mode=${mode}`));
+    assertContracts(f.calls()[0].args[1], "product", "clarify", [memory]);
   });
-}
 
-for (const [role, mode, contract, damage] of [
-  ["product", "cycle", "skills/product-agent/SKILL.md", "missing"],
-  ["engineer", "implement", "skills/engineer-agent/SKILL.md", "empty"],
-  ["reviewer", "review", "instructions/reviewer.md", "missing"],
-  ["reviewer", "review", "skills/engineer-agent/SKILL.md", "missing"],
-  ["engineer", "resolve", "skills/spacory-verify/SKILL.md", "directory"],
-]) {
-  test(`Codex rejects ${damage} ${contract} before invoking any CLI`, () => {
+  for (const [role, mode, contract, damage] of [
+    ["product", "cycle", "skills/product-agent/SKILL.md", "missing"],
+    [
+      "engineer",
+      "implement",
+      "skills/engineer-agent/references/implement.md",
+      "empty",
+    ],
+    ["reviewer", "review", reviewer, "missing"],
+    ["product", "triage", issueWriting, "missing"],
+    ["product", "clarify", memory, "missing"],
+    ["engineer", "resolve", verify, "directory"],
+    ["engineer", "clarify", conventions, "missing"],
+    ["product", "acceptance", notify, "missing"],
+  ]) {
+    test(`${provider} rejects ${damage} ${contract} before invoking any CLI`, () => {
+      const f = fixture();
+      const copy = path.join(f.dir, "checkout/.agents");
+      mkdirSync(copy, { recursive: true });
+      for (const file of [
+        "engine.sh",
+        "contracts.sh",
+        "providers",
+        "instructions",
+        "skills",
+      ]) {
+        cpSync(path.join(root, ".agents", file), path.join(copy, file), {
+          recursive: true,
+        });
+      }
+      const file = path.join(copy, contract);
+      rmSync(file);
+      if (damage === "empty") writeFileSync(file, "");
+      if (damage === "directory") mkdirSync(file);
+      const r = launch(
+        f,
+        { SPACORY_AGENT_ENGINE: provider },
+        `configure_agent ${role} ${mode}`,
+        "acceptEdits",
+        f.shim,
+        path.join(copy, "engine.sh"),
+      );
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(r.result[4], "configuration_error");
+      assert.ok(r.stderr.includes(contract));
+      assert.deepEqual(f.rawCalls(), []);
+    });
+  }
+
+  test(`${provider} rejects an unknown or missing mode in a legacy slash prompt`, () => {
     const f = fixture();
-    const copy = path.join(f.dir, "checkout/.agents");
-    mkdirSync(copy, { recursive: true });
-    for (const file of ["engine.sh", "providers", "instructions", "skills"]) {
-      cpSync(path.join(root, ".agents", file), path.join(copy, file), {
-        recursive: true,
-      });
+    for (const task of ["/product-agent invalid 14", "/engineer-agent"]) {
+      const r = f.run(
+        `rc=0; launch_agent "$2" "$3" acceptEdits || rc=$?\n${save}\nexit "$rc"`,
+        { SPACORY_AGENT_ENGINE: provider },
+        [task, f.shim],
+      );
+      assert.equal(r.status, 1);
+      assert.match(r.stderr, /explicit valid role\/mode/);
+      assert.deepEqual(f.rawCalls(), []);
     }
-    const file = path.join(copy, contract);
-    rmSync(file);
-    if (damage === "empty") writeFileSync(file, "");
-    if (damage === "directory") mkdirSync(file);
-    const r = launch(
-      f,
-      { SPACORY_AGENT_ENGINE: "codex" },
-      `configure_agent ${role} ${mode}`,
-      "acceptEdits",
-      f.shim,
-      path.join(copy, "engine.sh"),
-    );
-    assert.equal(r.status, 1, r.stderr);
-    assert.equal(r.result[4], "configuration_error");
-    assert.ok(r.stderr.includes(contract));
-    assert.deepEqual(f.calls(), []);
   });
 }
 
@@ -1578,12 +1683,12 @@ for (const provider of ["claude", "codex"]) {
       assert.ok(invocation.includes("mcp_servers.github.enabled=false"));
       assert.ok(invocation.includes("allow_login_shell=false"));
     } else {
-      assert.ok(invocation[1].startsWith("/engineer-agent review"));
-      const review = readFileSync(
-        path.join(root, ".agents/instructions/reviewer.md"),
-        "utf8",
-      );
-      assert.ok(invocation[1].endsWith(review.trimEnd()));
+      assert.ok(invocation[1].includes("\n/engineer-agent review 14\n"));
+      assertContracts(invocation[1], "engineer", "review", [
+        reviewer,
+        conventions,
+        verify,
+      ]);
     }
     const row = JSON.parse(readFileSync(usage, "utf8"));
     assert.deepEqual(

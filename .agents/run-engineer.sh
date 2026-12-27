@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Run the Spacory **Engineer Agent** in a fresh, headless Claude session in ONE of
+# Run the Spacory **Engineer Agent** in a fresh, headless session in ONE of
 # its modes. The Engineer Agent is one role (a senior engineer) in several
 # capacities — the full contract lives in the `engineer-agent` skill
 # (.agents/skills/engineer-agent/SKILL.md); engineer-agent-prompt.md is a thin
@@ -158,11 +158,8 @@ case "$MODE" in
 esac
 [ -n "$EXTRA" ] && TASK="$TASK Note for this run: $EXTRA"
 
-# Lead the prompt with the slash-command form so Claude Code deterministically
-# expands the engineer-agent skill (the documented user-invoked path) instead of
-# relying on the model to invoke it from the appended shim. $MODE is exactly the
-# skill's mode word (implement|review|resolve|reconcile|clarify); the descriptive
-# task below still selects the mode and carries any extra note.
+# Keep the familiar slash-command spelling in the task. The engine loads the
+# contract from the explicit role/mode before handing the task to either CLI.
 TASK="/engineer-agent $MODE $NUM
 
 $TASK"

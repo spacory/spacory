@@ -32,10 +32,8 @@ Send exactly one message: a **done** message for the mode you ran, or a
 **blocked** message if you stopped (auth failed, or you asked a question and
 stopped instead of guessing).
 
-The exact message text per mode is listed in your role skill:
-
-- Product Agent → the "Finishing up" section of the `product-agent` skill.
-- Engineer Agent → the "Finishing up" section of the `engineer-agent` skill.
+Use the `Wrap-up` template in the selected mode reference for a completed run.
+Use the blocked template in the role's `SKILL.md` for a blocked run.
 
 Keep it short (a few lines), lead with the role emoji (🪐 Product / 🛠️
 Engineer), and include the issue/PR number and URL where relevant.

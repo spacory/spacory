@@ -101,6 +101,25 @@ CI can run. Verify that `build-and-test` runs for PRs targeting the fork's `main
 branch before opting in to automerge.
 [GitHub Actions setup for forks](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflows-in-forked-repositories)
 
+### Agent instructions
+
+Each role has one canonical `.agents/skills/<role>-agent/SKILL.md` with common
+rules and links to `references/<mode>.md`. Headless runners pass the role and
+mode to [the shared contract mapping](../.agents/contracts.sh). Both providers
+receive the selected mode alongside its role file and required shared
+instructions. Engineer review also receives
+[`reviewer.md`](../.agents/instructions/reviewer.md). The launcher resolves
+those files from its own checkout even when the agent runs in an isolated
+worktree, and rejects invalid selections or missing contracts before inference.
+
+Interactively, Claude discovers the role skills via relative directory symlinks
+in `.claude/skills/`. Codex discovers the canonical skills under
+`.agents/skills/` and can also use the existing custom prompt shims. The role
+routes the task to one reference and directs the agent to read the linked
+contracts before acting. To add a mode, add its reference, link it from the role
+skill, then update the runner, shared mapping, and tests.
+[Skill layout and editing guide](../.agents/README.md#editing-skills-and-adding-modes)
+
 ### macOS and Linux defaults
 
 Both launchd and systemd run the same dispatcher commands (`webhook`, `tick`, and
