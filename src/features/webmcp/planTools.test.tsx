@@ -1290,6 +1290,11 @@ it.each(
 
   const { width, depth } = FIXTURES[type];
   const [start, destination] = fixturePlacements(width, depth)[mode];
+  expect(registered.get("add_fixture")!.inputSchema).toMatchObject({
+    properties: {
+      type: { type: "string", enum: expect.arrayContaining([type]) },
+    },
+  });
   const created = edit("add_fixture", { type, placement: start.input });
   expect(created).toMatchObject({
     ok: true,
@@ -1378,6 +1383,7 @@ it("creates and moves residential fixtures through registered tools", () => {
   const read = () =>
     registered.get("get_plan")!.execute({}) as {
       planVersion: string;
+      plan: Plan;
     };
   const edit = (name: string, input: object = {}) => {
     let result: unknown;
@@ -1481,10 +1487,18 @@ it("creates and moves residential fixtures through registered tools", () => {
   expect(
     useApp.getState().plan.fixtures?.find(({ id }) => id === electrical),
   ).not.toHaveProperty("back");
-  move(electrical, cabinet(angled.id, 155), { width: 60, depth: 60 });
-  expect(
-    useApp.getState().plan.fixtures?.find(({ id }) => id === electrical),
-  ).not.toHaveProperty("wallAttach");
+  const electricalCabinetGeometry = {
+    width: 60,
+    depth: 60,
+    back: { x: expect.closeTo(527), y: expect.closeTo(389) },
+    angle: expect.closeTo(Math.atan2(-0.6, -0.8)),
+  };
+  move(electrical, cabinet(angled.id, 155), electricalCabinetGeometry);
+  const savedElectrical = read().plan.fixtures?.find(
+    ({ id }) => id === electrical,
+  );
+  expect(savedElectrical).toMatchObject(electricalCabinetGeometry);
+  expect(savedElectrical).not.toHaveProperty("wallAttach");
   move(electrical, free, { back: free.back, angle: free.angle });
 
   const unchanged = useApp.getState().plan;
