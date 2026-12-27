@@ -35,20 +35,6 @@ type TestTool = {
 
 const schemaValidator = new Ajv();
 
-function executeWithSchemaCheck(tool: TestTool, input: object) {
-  const valid = schemaValidator.validate(tool.inputSchema, input);
-  expect(
-    valid,
-    `${tool.name} rejected ${JSON.stringify(input)} under its registered schema: ${schemaValidator.errorsText()}`,
-  ).toBe(true);
-
-  let result: unknown;
-  act(() => {
-    result = tool.execute(input);
-  });
-  return result;
-}
-
 function installBrowserContext(rejectName?: string) {
   const registered = new Map<string, TestTool>();
   const registerTool = vi.fn(
@@ -66,7 +52,23 @@ function installBrowserContext(rejectName?: string) {
     value: { registerTool },
     configurable: true,
   });
-  return { registered, registerTool };
+
+  function callWithSchemaCheck(name: string, input: object) {
+    const tool = registered.get(name)!;
+    const valid = schemaValidator.validate(tool.inputSchema, input);
+    expect(
+      valid,
+      `${name} rejected ${JSON.stringify(input)} under its registered schema: ${schemaValidator.errorsText()}`,
+    ).toBe(true);
+
+    let result: unknown;
+    act(() => {
+      result = tool.execute(input);
+    });
+    return result;
+  }
+
+  return { registered, registerTool, callWithSchemaCheck };
 }
 
 function gestureCanvas() {
@@ -1274,7 +1276,7 @@ const fixtureParityCases = FIXTURE_TYPES.flatMap((type) => {
 it.each(
   fixtureParityCases,
 )("enforces fixture parity for $type in $mode placement", ({ type, mode }) => {
-  const { registered } = installBrowserContext();
+  const { callWithSchemaCheck } = installBrowserContext();
   useApp.getState().loadPlan({
     ...createInitialPlan(),
     walls: [...parityWalls],
@@ -1283,7 +1285,7 @@ it.each(
   render(<App />);
 
   const inspect = () => {
-    const result = registered.get("get_plan")!.execute({});
+    const result = callWithSchemaCheck("get_plan", {});
     expect(result).toMatchObject({
       ok: true,
       units: "cm",
@@ -1292,7 +1294,7 @@ it.each(
     return result as { planVersion: string; plan: Plan };
   };
   const edit = (name: string, input: object) =>
-    executeWithSchemaCheck(registered.get(name)!, {
+    callWithSchemaCheck(name, {
       ...input,
       planVersion: inspect().planVersion,
     });
@@ -1361,7 +1363,7 @@ it.each(
 });
 
 it("creates and moves residential fixtures through registered tools", () => {
-  const { registered } = installBrowserContext();
+  const { callWithSchemaCheck } = installBrowserContext();
   const host = { ...wall, id: "host", a: { x: 0, y: 0 }, b: { x: 400, y: 0 } };
   const island = {
     id: "island",
@@ -1390,12 +1392,12 @@ it("creates and moves residential fixtures through registered tools", () => {
   });
   render(<App />);
   const read = () =>
-    registered.get("get_plan")!.execute({}) as {
+    callWithSchemaCheck("get_plan", {}) as {
       planVersion: string;
       plan: Plan;
     };
   const edit = (name: string, input: object = {}) =>
-    executeWithSchemaCheck(registered.get(name)!, {
+    callWithSchemaCheck(name, {
       planVersion: read().planVersion,
       ...input,
     });
@@ -1560,11 +1562,9 @@ it("creates and moves residential fixtures through registered tools", () => {
       "planVersion",
     ],
   ] as const) {
-    act(() => {
-      expect(
-        registered.get(name)!.execute({ planVersion: version, ...input }),
-      ).toMatchObject({ ok: false, error: expect.stringContaining(error) });
-    });
+    expect(
+      callWithSchemaCheck(name, { planVersion: version, ...input }),
+    ).toMatchObject({ ok: false, error: expect.stringContaining(error) });
   }
   expect(useApp.getState().plan).toBe(unchanged);
   expect(loadPersistedHistory()).toMatchObject({
@@ -1581,7 +1581,7 @@ it("creates and moves residential fixtures through registered tools", () => {
     edit("update_cabinet", { cabinetId: angled.id, length: 40 }),
   ).toMatchObject({ ok: true });
   expect(read()).toMatchObject({ plan: { fixtures } });
-  const exported = registered.get("export_plan_data")!.execute({
+  const exported = callWithSchemaCheck("export_plan_data", {
     format: "json",
   }) as { text: string };
   expect(parsePlan(exported.text).fixtures).toEqual(fixtures);
