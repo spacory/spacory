@@ -23,6 +23,15 @@ the agents.
   tests, **not** inside components.
 - Add or update tests for any logic you add, especially in the pure modules.
 
+## WebMCP parity
+
+New or changed spatial editing behavior requires matching WebMCP support and
+registered-tool behavior tests. The feature contract names the affected entity
+types and operations. An explicit product deferral must name the capability,
+rationale, and tracking issue in the contract and be visible in the PR.
+Interface-only changes need no additional tool. Engineering review and Product
+acceptance use the same [capability parity contract](../../../docs/WEBMCP.md#capability-parity-gate).
+
 ## Documentation
 
 - **Keep `README.md` in step with user-visible changes, in the same PR.** If your

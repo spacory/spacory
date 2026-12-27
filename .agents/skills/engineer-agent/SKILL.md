@@ -250,6 +250,11 @@ Review for real bugs, missed edge cases, and adherence to this repo's convention
 store; pure logic in tested modules, not components; cm coordinates; formatting is
 Biome's job.
 
+For spatial editing changes, verify the affected entities and operations against
+the shared [capability parity contract](../../../docs/WEBMCP.md#capability-parity-gate).
+Check tests of the registered WebMCP callbacks or an explicit product deferral
+for each affected capability.
+
 This is the **engineering** lens — correctness, design, tests, conventions. Leave
 user-value / UX / scope judgments to the Product Agent's acceptance pass.
 

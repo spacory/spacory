@@ -205,6 +205,10 @@ a PNG image"). In addition to the template, follow these product-writing rules:
    shortcut row, which "Not yet" item to remove — so the Engineer, who reads only
    this issue, can do it precisely. Omit this for purely internal issues (bug
    fixes with no visible change, refactors, automation/tooling).
+- **WebMCP parity:** For new or changed spatial editing behavior, name the affected
+   entity types and operations. Require matching WebMCP support and behavior tests
+   unless a product decision explicitly defers the exact capability with a
+   rationale and tracking issue. Interface-only changes need no additional tool.
 - **Interaction context (optional):** For a user-facing change, check the
    closest shipped workflow. Include this section when that precedent clarifies
    how the new capability fits into the editor. Name or link the precedent and
@@ -323,6 +327,10 @@ Go criterion by criterion and decide whether the change satisfies it from a
 - **Docs** — for a user-visible change, did the PR update `README.md` (Features /
   shortcuts / "Not yet") as the acceptance criteria require? A missing README
   update on a user-facing feature is a blocking gap, not a nit.
+- **WebMCP parity** — for spatial editing changes, use the same
+  [capability parity contract](../../../docs/WEBMCP.md#capability-parity-gate)
+  as engineering review. Check that the affected entity types and operations
+  have registered-tool behavior tests or an explicit product deferral.
 
 **Trace the headline scenario to an observable outcome — don't stop at ticked
 boxes.** Green tests and satisfied criteria prove the *letter* of the spec; they

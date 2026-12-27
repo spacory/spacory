@@ -16,6 +16,11 @@ assignees: ''
 and user-visible outcomes. Include unit tests for new logic where applicable and
 the specific README update for user-visible changes. -->
 
+<!-- For new or changed spatial editing behavior, name the affected entities and
+operations and require matching WebMCP support and behavior tests. An explicit
+product deferral must name the capability, rationale, and tracking issue.
+Interface-only changes need no additional tool. -->
+
 - [ ]
 
 ## Interaction context

@@ -43,6 +43,10 @@ push/PR to `main`.
   of truth. All plan edits go through `commit()`, which also drives undo history
   and localStorage autosave. Coordinates are plain numbers in cm.
 - **Tests run shuffled** — never rely on test order or mutate a shared fixture.
+- **WebMCP parity.** New or changed spatial editing behavior requires matching
+  WebMCP support and behavior tests, unless an explicit product decision names
+  the deferred capability, rationale, and tracking issue. Interface-only changes
+  need no additional tool. See the [parity contract](docs/WEBMCP.md#capability-parity-gate).
 
 ## Workflow
 

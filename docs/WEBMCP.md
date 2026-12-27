@@ -218,6 +218,47 @@ Chromium test tab did not grant transient user activation. The editor keeps
 downloads and clipboard writes attached to its existing user actions.
 [MDN's user activation reference](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/User_activation).
 
+## Capability Parity Gate
+
+For new or changed spatial editing behavior, identify the affected entity types
+and meaningful operations in the feature issue. Ship corresponding WebMCP
+support and behavior tests. A parameterized tool can cover several types or
+operations. Interface-only changes such as toolbar layout need no additional
+tool.
+
+The fixture contract in [planTools.test.tsx](../src/features/webmcp/planTools.test.tsx)
+requires a scenario for every type in `FIXTURE_TYPES`. Scenarios cover wall-backed,
+cabinet-aligned, and free placement as applicable. They call the registered tools
+to create, move, resize, set the shower enclosure, inspect committed values, and
+remove. Fixed toilet dimensions and shower-only enclosure settings are editor
+constraints. Existing integration tests also cover electrical moves between
+placement modes.
+
+To extend coverage to another family, use its existing domain types and
+constants to build a small scenario table. Exercise the registered callbacks
+with valid inputs and check the committed geometry or properties through
+`get_plan`. Include the changed operation in the issue and review even when the
+entity type already has a test. `npm test` runs the scenarios in the existing
+`build-and-test` PR job. CI checks the cases defined in the contract. Product
+acceptance and engineering review check that it includes the capabilities the
+feature changes.
+
+The fixture baseline tracks two existing gaps under
+[#160](https://github.com/spacory/spacory/issues/160).
+
+- **Duplication with automatic placement.** Agents can inspect a fixture and create
+  another at an explicit destination. The editor can also find a fitting
+  destination for the copy.
+- **Atomic group movement of fixtures, including selections with labels.**
+  Agents can move fixtures and labels individually. The editor can commit the
+  entire selection as a single edit.
+
+Fixture placement and individual movement shipped in
+[#174](https://github.com/spacory/spacory/issues/174) and are required by the gate.
+Any future deferral needs an explicit product decision identifying the exact
+capability, rationale, and tracking issue in the feature contract and the PR.
+Remove the deferral when coverage ships.
+
 ## Verify a rectangular room
 
 Use a blank plan in a fresh browser profile. Confirm `get_plan` reports an

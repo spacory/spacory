@@ -1,9 +1,17 @@
 // @vitest-environment jsdom
 import { parsePlan, serializePlan } from "@app/io";
 import { HISTORY_STORAGE_KEY, loadPersistedHistory } from "@app/persistence";
-import { createInitialPlan } from "@app/schema";
+import {
+  type CabinetRun,
+  createInitialPlan,
+  FIXTURE_TYPES,
+  type Fixture,
+  type FixtureType,
+  type Plan,
+} from "@app/schema";
 import { useApp } from "@app/store";
 import { DEFAULT_VIEW, VIEW_STORAGE_KEY } from "@app/viewport";
+import { FIXTURES } from "@geometry/fixtures";
 import {
   act,
   cleanup,
@@ -1163,6 +1171,179 @@ it("keeps toilets fixed and restricts enclosure edits to showers through WebMCP"
   });
   fireEvent.click(screen.getByRole("button", { name: "Undo" }));
   expect(useApp.getState().plan.fixtures?.[1]).toEqual(original.fixtures?.[1]);
+});
+
+const parityWalls = [
+  { ...wall, id: "host", a: { x: 0, y: 0 }, b: { x: 400, y: 0 } },
+  { ...wall, id: "other", a: { x: 0, y: 150 }, b: { x: 400, y: 150 } },
+] as const;
+const parityCabinet: CabinetRun = {
+  id: "island",
+  a: { x: 100, y: 240 },
+  b: { x: 400, y: 240 },
+  depth: 80,
+  side: 1,
+  upperCabinets: false,
+};
+
+function fixturePlacements(width: number, depth: number) {
+  const wallFace = (wallId: string, offset: number, side: 1 | -1) => ({
+    input: { kind: "wall", wallId, offset, side },
+    saved: { side, wallAttach: { wallId, offset, length: width } },
+  });
+  const cabinetAt = (offset: number) => ({
+    input: { kind: "cabinet", cabinetId: parityCabinet.id, offset },
+    saved: {
+      width,
+      back: { x: 100 + offset, y: 240 + (80 - depth) / 2 },
+      angle: 0,
+    },
+  });
+  const freeAt = (x: number, y: number, angle: number) => ({
+    input: { kind: "free", back: { x, y }, angle },
+    saved: { width, back: { x, y }, angle },
+  });
+  return {
+    wall: [
+      wallFace(parityWalls[0].id, 40, 1),
+      wallFace(parityWalls[1].id, 180, -1),
+    ],
+    cabinet: [cabinetAt(80), cabinetAt(170)],
+    free: [freeAt(500, 300, 0), freeAt(560, 360, Math.PI / 3)],
+  } as const;
+}
+
+type PlacementMode = keyof ReturnType<typeof fixturePlacements>;
+// Each placement runs the full create, inspect, move, edit and remove workflow.
+// "Fixed" and "not applicable" describe constraints shared with the editor.
+const fixtureParity = {
+  sink: {
+    placements: ["wall", "cabinet"],
+    resize: "supported",
+    enclosure: "not applicable",
+  },
+  toilet: {
+    placements: ["wall"],
+    resize: "fixed",
+    enclosure: "not applicable",
+  },
+  shower: { placements: ["wall"], resize: "supported", enclosure: "supported" },
+  hob: {
+    placements: ["cabinet"],
+    resize: "supported",
+    enclosure: "not applicable",
+  },
+  electrical: {
+    placements: ["wall", "cabinet", "free"],
+    resize: "supported",
+    enclosure: "not applicable",
+  },
+} satisfies Record<
+  FixtureType,
+  {
+    placements: readonly [PlacementMode, ...PlacementMode[]];
+    resize: "supported" | "fixed";
+    enclosure: "supported" | "not applicable";
+  }
+>;
+
+const fixtureParityCases = FIXTURE_TYPES.flatMap((type) => {
+  const coverage = fixtureParity[type];
+  if (!coverage?.placements.length)
+    throw new Error(`Define WebMCP parity scenarios for ${type}.`);
+  return coverage.placements.map((mode) => ({ type, mode }));
+});
+
+it.each(
+  fixtureParityCases,
+)("enforces fixture parity for $type in $mode placement", ({ type, mode }) => {
+  const { registered } = installBrowserContext();
+  useApp.getState().loadPlan({
+    ...createInitialPlan(),
+    walls: [...parityWalls],
+    cabinets: [parityCabinet],
+  });
+  render(<App />);
+
+  const inspect = () => {
+    const result = registered.get("get_plan")!.execute({});
+    expect(result).toMatchObject({
+      ok: true,
+      units: "cm",
+      planVersion: expect.any(String),
+    });
+    return result as { planVersion: string; plan: Plan };
+  };
+  const edit = (name: string, input: object) => {
+    const { planVersion } = inspect();
+    let result: unknown;
+    act(() => {
+      result = registered.get(name)!.execute({ ...input, planVersion });
+    });
+    return result;
+  };
+  const expectSaved = (result: unknown, fixture: Fixture) => {
+    expect(result).toMatchObject({ ok: true, units: "cm", object: fixture });
+    expect(loadPersistedHistory()?.present.fixtures).toEqual([fixture]);
+    expect(inspect().plan.fixtures).toEqual([fixture]);
+  };
+
+  const { width, depth } = FIXTURES[type];
+  const [start, destination] = fixturePlacements(width, depth)[mode];
+  const created = edit("add_fixture", { type, placement: start.input });
+  expect(created).toMatchObject({
+    ok: true,
+    object: { id: expect.any(String) },
+  });
+  const { id } = (created as { object: { id: string } }).object;
+  expectSaved(created, { id, type, depth, ...start.saved });
+
+  const update = (input: object) =>
+    edit("update_fixture", { fixtureId: id, ...input });
+  let expected: Fixture = { id, type, depth, ...destination.saved };
+  expectSaved(update({ placement: destination.input }), expected);
+
+  if (fixtureParity[type].resize === "supported") {
+    const newWidth = width + 10;
+    const newDepth = depth - 5;
+    expected =
+      "wallAttach" in expected
+        ? {
+            ...expected,
+            depth: newDepth,
+            wallAttach: {
+              ...expected.wallAttach,
+              offset: expected.wallAttach.offset - 5,
+              length: newWidth,
+            },
+          }
+        : { ...expected, width: newWidth, depth: newDepth };
+    expectSaved(update({ width: newWidth, depth: newDepth }), expected);
+  } else {
+    expect(update({ width: width + 10 })).toMatchObject({ ok: false });
+    expect(update({ depth: depth - 5 })).toMatchObject({ ok: false });
+    expect(inspect().plan.fixtures).toEqual([expected]);
+  }
+
+  if (fixtureParity[type].enclosure === "supported") {
+    expectSaved(update({ enclosure: true }), { ...expected, enclosure: true });
+    expectSaved(update({ enclosure: false }), {
+      ...expected,
+      enclosure: false,
+    });
+  } else {
+    expect(update({ enclosure: true })).toMatchObject({ ok: false });
+    expect(inspect().plan.fixtures).toEqual([expected]);
+  }
+
+  expect(
+    edit("remove_plan_object", { type: "fixture", objectId: id }),
+  ).toMatchObject({
+    ok: true,
+    objectId: id,
+  });
+  expect(loadPersistedHistory()?.present.fixtures).toEqual([]);
+  expect(inspect().plan.fixtures).toEqual([]);
 });
 
 it("creates and moves residential fixtures through registered tools", () => {
