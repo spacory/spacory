@@ -20,6 +20,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import Ajv from "ajv";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "../../App";
@@ -27,10 +28,26 @@ import { mockPopover } from "../../test/mockPopover";
 
 type TestTool = {
   name: string;
-  inputSchema: unknown;
+  inputSchema: object;
   annotations: { readOnlyHint: boolean };
   execute: (input?: unknown, options?: { signal: AbortSignal }) => unknown;
 };
+
+const schemaValidator = new Ajv();
+
+function executeWithSchemaCheck(tool: TestTool, input: object) {
+  const valid = schemaValidator.validate(tool.inputSchema, input);
+  expect(
+    valid,
+    `${tool.name} rejected ${JSON.stringify(input)} under its registered schema: ${schemaValidator.errorsText()}`,
+  ).toBe(true);
+
+  let result: unknown;
+  act(() => {
+    result = tool.execute(input);
+  });
+  return result;
+}
 
 function installBrowserContext(rejectName?: string) {
   const registered = new Map<string, TestTool>();
@@ -1274,14 +1291,11 @@ it.each(
     });
     return result as { planVersion: string; plan: Plan };
   };
-  const edit = (name: string, input: object) => {
-    const { planVersion } = inspect();
-    let result: unknown;
-    act(() => {
-      result = registered.get(name)!.execute({ ...input, planVersion });
+  const edit = (name: string, input: object) =>
+    executeWithSchemaCheck(registered.get(name)!, {
+      ...input,
+      planVersion: inspect().planVersion,
     });
-    return result;
-  };
   const expectSaved = (result: unknown, fixture: Fixture) => {
     expect(result).toMatchObject({ ok: true, units: "cm", object: fixture });
     expect(loadPersistedHistory()?.present.fixtures).toEqual([fixture]);
@@ -1290,11 +1304,6 @@ it.each(
 
   const { width, depth } = FIXTURES[type];
   const [start, destination] = fixturePlacements(width, depth)[mode];
-  expect(registered.get("add_fixture")!.inputSchema).toMatchObject({
-    properties: {
-      type: { type: "string", enum: expect.arrayContaining([type]) },
-    },
-  });
   const created = edit("add_fixture", { type, placement: start.input });
   expect(created).toMatchObject({
     ok: true,
@@ -1385,16 +1394,11 @@ it("creates and moves residential fixtures through registered tools", () => {
       planVersion: string;
       plan: Plan;
     };
-  const edit = (name: string, input: object = {}) => {
-    let result: unknown;
-    act(() => {
-      result = registered.get(name)!.execute({
-        planVersion: read().planVersion,
-        ...input,
-      });
+  const edit = (name: string, input: object = {}) =>
+    executeWithSchemaCheck(registered.get(name)!, {
+      planVersion: read().planVersion,
+      ...input,
     });
-    return result;
-  };
   const wallFace = (offset: number) => ({
     kind: "wall",
     wallId: host.id,
@@ -1556,9 +1560,10 @@ it("creates and moves residential fixtures through registered tools", () => {
       "planVersion",
     ],
   ] as const) {
-    expect(edit(name, input)).toMatchObject({
-      ok: false,
-      error: expect.stringContaining(error),
+    act(() => {
+      expect(
+        registered.get(name)!.execute({ planVersion: version, ...input }),
+      ).toMatchObject({ ok: false, error: expect.stringContaining(error) });
     });
   }
   expect(useApp.getState().plan).toBe(unchanged);
