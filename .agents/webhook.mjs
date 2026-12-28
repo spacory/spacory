@@ -13,6 +13,7 @@ const triggers = {
   pr: new Set([
     "agent:review",
     "agent:changes",
+    "agent:escalate",
     "agent:clarify",
     "agent:conflict",
   ]),

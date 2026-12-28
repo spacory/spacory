@@ -9,7 +9,7 @@ _spacory_contract_files() {
     product:cycle|product:triage)
       skill=product-agent
       extras=("$product_refs/memory.md" "$product_refs/issue-writing.md" "$conventions" "$verify") ;;
-    product:acceptance)
+    product:acceptance|product:escalate)
       skill=product-agent
       extras=("$conventions") ;;
     product:clarify)

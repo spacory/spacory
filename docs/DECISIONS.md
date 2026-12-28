@@ -55,6 +55,12 @@ Engineer reviews first and Product starts after Engineer approves the current
 head. Exact SHAs keep an approval from following a later push. Product can reuse
 Engineer evidence and focus its own pass on the issue's user workflow.
 
+Product escalation gets one durable checkpoint per PR. A review budget can
+reset after a new attempt or a scope edit, so the escalation budget is charged
+by its own checkpoint. Its verdict refers to the pinned head, base, and blocking
+finding. The linked issue discussion records Product's scope refinements and
+optional deferrals while the issue body remains the acceptance contract.
+
 ## Image export visibility keeps annotation positions fixed
 
 The image export preview, both download formats, and clipboard copy use the same

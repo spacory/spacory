@@ -35,6 +35,11 @@ previous head, its open findings, and regressions introduced by the fix. Compare
 the full PR when the previous revision cannot be inspected or the change in base
 makes the delta unreliable.
 
+When Product escalation sends scope direction, read the PR decision and its
+linked issue comment. Check the revision against the resulting scope and record
+an ordinary engineering verdict. Continue to require evidence for outstanding
+blocking findings and existing acceptance commitments.
+
 ### Step 2 — Judge correctness and convention adherence
 
 Review for real bugs, missed edge cases, and adherence to this repo's conventions

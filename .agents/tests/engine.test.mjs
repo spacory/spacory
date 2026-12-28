@@ -637,6 +637,7 @@ const reviewer = "instructions/reviewer.md";
 const modeContracts = [
   ["product", "cycle", [memory, issueWriting, conventions, verify]],
   ["product", "acceptance", [conventions]],
+  ["product", "escalate", [conventions]],
   ["product", "clarify", [memory]],
   ["product", "triage", [memory, issueWriting, conventions, verify]],
   ["engineer", "implement", [conventions, verify]],
@@ -708,7 +709,7 @@ for (const [runner, mode, extras] of modeContracts) {
       const fetches = f
         .calls()
         .filter((c) => c.cli === "git" && c.args[2] === "fetch");
-      if (mode === "review" || mode === "acceptance") {
+      if (["review", "acceptance", "escalate"].includes(mode)) {
         assert.equal(fetches.length, 1);
         assert.equal(fetches[0].args.at(-1), "refs/pull/14/head");
         assert.ok(prompt.includes(`**Head:** ${"a".repeat(40)}`));

@@ -10,9 +10,9 @@ The dispatcher handles GitHub polling, queue selection, label transitions,
 checkpoint recovery, and CI and merge checks in Bash and Node. An idle health
 check, status request, or webhook can finish without a provider process.
 The dispatcher starts a model when it finds eligible implementation, review,
-acceptance, resolution, reconciliation, clarification, or triage work. For a
-review or acceptance run, the runner fetches the PR revision and verifies its
-head before launching the model.
+acceptance, resolution, reconciliation, clarification, escalation, or triage
+work. For review, acceptance, and escalation, the runner fetches the PR revision
+and verifies its head before launching the model.
 
 ## Review and handoffs
 
@@ -23,6 +23,7 @@ head before launching the model.
 | Engineer requests code changes | Resolve addresses the findings. A verified push returns the PR to Engineer. |
 | Engineer approves the current head | Product walks the user workflow against the issue. It can cite Engineer's evidence for findings already covered. |
 | Product requests code changes | Resolve pushes a fix. Engineer reviews that revision before Product runs again. |
+| Changes are still required at the review-round cap | The dispatcher queues Product escalation once per PR. Product can send a concrete direction to Resolve, refine scope and return to Review, or request a human decision. |
 | A reviewer makes approval conditional on a non-code edit | Clarify handles the PR title or body, the linked issue, or both. The PR then needs fresh verdicts even if its head is unchanged. |
 | Both verdicts approve the current head | The PR is marked `agent:accepted`. The merge gate checks branch freshness and, for opt-in automerge, CI. |
 
@@ -46,6 +47,32 @@ merges.
 
 Resolve keeps the existing review-round cap. A fresh loop after Clarify,
 Reconcile, acceptance, or blocking resets the cap, as does a linked spec edit.
+A successful Product escalation also starts a fresh review loop. That loop still
+requires ordinary Engineer review, Product acceptance, and the same merge gates.
+
+### Product escalation
+
+The dispatcher applies `agent:escalate` (queued), then `agent:escalating`
+(running). Both appear in `.agents/dispatch.sh status`. On upgrade, run
+`.agents/dispatch.sh setup` to install both labels before running the updated
+dispatcher. A hidden PR checkpoint
+charges the single automatic escalation before Product runs. It records the
+linked issue and spec, the base and head, and the blocking verdict. Product
+reads the pinned diff and the review, resolve, and acceptance history. Its PR
+comment binds to the checkpoint and records the rationale, outstanding
+requirements, and next action. Scope refinements also require a decision comment
+on the linked issue. Optional deferrals are traceable to a follow-up issue.
+
+The shared dispatcher lock serializes wakes and scheduled recovery. Recovery
+reuses the checkpoint and any valid verdict. A changed revision, blocking
+verdict, or spec sends the live context back through review. The checkpoint
+remains spent across retries, restarts, edits, and relabeling. A second cap
+exhaustion, an inconclusive escalation, or a request for a human decision sets
+`agent:blocked` and sends the maintainer the reason and artifact links.
+Maintainers can unblock and select the next pipeline stage as usual.
+
+### Failed or interrupted work
+
 A failed runner can retry while its expected artifact is missing. If the runner
 returns successfully without a verdict or required push, or retries run out, the
 dispatcher sets `agent:blocked`. Inspect the PR and logs, remove `agent:blocked`,

@@ -8,6 +8,7 @@
 #
 #   cycle       read project-memory.md + issues → create/refine issues (default)
 #   acceptance  judge a PR vs the issue's criteria → posts an acceptance comment
+#   escalate    intervene after the review cap → posts a Product direction
 #   clarify     answer product questions on an issue/PR → posts a reply comment
 #   triage      groom a human-submitted idea issue → enrich into a spec, or reject
 #
@@ -65,11 +66,11 @@ source "$SCRIPT_DIR/engine.sh"
 # isolation worktree below (preserving a multi-word extra-instruction argument).
 ORIG_ARGS=("$@")
 
-# acceptance, clarify and triage each take a number; cycle is the default and
+# acceptance, escalate, clarify and triage each take a number; cycle is the default and
 # takes none.
 MODE="cycle"
 case "${1:-}" in
-  acceptance|clarify|triage)
+  acceptance|escalate|clarify|triage)
     MODE="$1"
     shift
     NUM="${1:-}"
@@ -85,7 +86,7 @@ case "${1:-}" in
 esac
 EXTRA="${*:-}"
 
-[ "$MODE" != acceptance ] || export SPACORY_AGENT_PR="$NUM"
+case "$MODE" in acceptance|escalate) export SPACORY_AGENT_PR="$NUM" ;; esac
 
 ROLE=product
 configure_agent "$ROLE" "$MODE" || exit 1
@@ -125,7 +126,7 @@ if [ -z "${SPACORY_AGENT_ISOLATED:-}" ]; then
   exit "$rc"
 fi
 
-if [ "$MODE" = acceptance ]; then
+if [ "$MODE" = acceptance ] || [ "$MODE" = escalate ]; then
   prepare_spacory_review_revision "$REPO_ROOT" "$NUM" || exit 1
   EXTRA="Inspect the fetched diff $SPACORY_AGENT_BASE...$SPACORY_AGENT_HEAD. Include exactly '**Head:** $SPACORY_AGENT_HEAD' in the verdict. $EXTRA"
 fi
@@ -137,6 +138,10 @@ case "$MODE" in
     TASK="Acceptance-test pull request #$NUM (Product Agent acceptance mode): verify it against the linked issue's acceptance criteria and user value, leave a comment, and make no code changes or project-memory.md edits."
     [ -n "$EXTRA" ] && TASK="$TASK Note for this run: $EXTRA"
     echo "→ Product Agent  [acceptance] #$NUM  (permission-mode: $PERMISSION_MODE)" >&2
+    ;;
+  escalate)
+    TASK="Intervene on pull request #$NUM (Product Agent escalate mode) using the dispatcher checkpoint. Read the linked issue and the history, then publish the escalation verdict. Make no code or project-memory.md edits. $EXTRA"
+    echo "→ Product Agent  [escalate] #$NUM  (permission-mode: $PERMISSION_MODE)" >&2
     ;;
   clarify)
     TASK="Answer the product questions on #$NUM (Product Agent clarify mode): reply on the thread with product decisions, defer any technical questions to the Engineer Agent, update the issue/project-memory.md only if an answer changes the spec, and make no code changes."
@@ -229,5 +234,5 @@ launch_agent "$TASK" "$PROMPT" "$PERMISSION_MODE"
 rc=$?
 set -e
 
-land_memory
+[ "$MODE" = escalate ] || land_memory
 exit "$rc"

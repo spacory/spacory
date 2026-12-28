@@ -79,6 +79,8 @@ ensure_labels() {
     "agent:reviewing|c5def5|Engineer review or Product acceptance in flight"
     "agent:changes|d93f0b|Changes requested — awaiting Engineer resolve"
     "agent:resolving|fbca04|Engineer Agent is resolving review comments"
+    "agent:escalate|d93f0b|Review budget exhausted — awaiting Product direction"
+    "agent:escalating|fbca04|Product Agent is deciding how the review loop should proceed"
     "agent:conflict|d93f0b|Branch conflicts with main — awaiting Engineer reconcile"
     "agent:reconciling|fbca04|Engineer Agent is merging main in & resolving conflicts"
     "agent:clarify|c2e0c6|A human question/comment to answer — clarify (Product on an issue; Product + Engineer on a PR)"
@@ -107,7 +109,7 @@ block() {  # $1=issue|pr $2=number $3=reason
   # Keep the blocked marker visible throughout cleanup.
   add_label "$kind" "$num" "agent:blocked"
   local l
-  for l in agent:triage agent:triaging agent:ready agent:implementing agent:review agent:reviewing agent:changes agent:resolving agent:conflict agent:reconciling agent:clarify agent:clarifying; do
+  for l in agent:triage agent:triaging agent:ready agent:implementing agent:review agent:reviewing agent:changes agent:resolving agent:conflict agent:reconciling agent:clarify agent:clarifying agent:escalate agent:escalating; do
     remove_label "$kind" "$num" "$l"
   done
   log "BLOCKED $kind #$num — $reason"
@@ -191,7 +193,7 @@ loop_entry_time() {  # $1=pr
 # "clean slate" signals (not a growing special-case list):
 #   (a) a FRESH ATTEMPT began — the PR re-entered the review loop from outside it
 #       (see loop_entry_time): a reopen from accepted/blocked, a clarify round, a
-#       reconcile (agent:conflict→review), a rebase-then-relabel, or the first implement.
+#       reconcile, a Product escalation, a rebase-then-relabel, or the first implement.
 #   (b) the SPEC MOVED — the linked issue's body was last edited (a human, directly
 #       or via agent:clarify); legitimate spec growth isn't non-convergence.
 # "" (no signal at all) sorts before every ISO timestamp, so a missing value safely
@@ -523,7 +525,7 @@ dispatch_once() {
   local n pr prs label seen=' '
   reclaim_orphaned_inflight
   prune_stale_worktrees
-  for label in conflict reconciling changes resolving clarify clarifying review reviewing accepted; do
+  for label in conflict reconciling escalate escalating changes resolving clarify clarifying review reviewing accepted; do
     prs="$(list_prs "agent:$label")"
     for n in $prs; do
       case "$seen" in *" $n "*) continue ;; esac
@@ -547,7 +549,7 @@ dispatch_once() {
 print_status() {
   echo "Agent pipeline"
   local l
-  for l in agent:triage agent:triaging agent:ready agent:implementing agent:review agent:reviewing agent:changes agent:resolving agent:conflict agent:reconciling agent:clarify agent:clarifying agent:accepted agent:blocked; do
+  for l in agent:triage agent:triaging agent:ready agent:implementing agent:review agent:reviewing agent:changes agent:resolving agent:conflict agent:reconciling agent:clarify agent:clarifying agent:escalate agent:escalating agent:accepted agent:blocked; do
     printf '  %-20s' "$l"
     gh issue list --state open --label "$l" --json number --jq '[.[].number] | map("#\(.)") | join(" ")' 2>/dev/null | tr -d '\n'
     printf ' | '

@@ -7,6 +7,12 @@ You are given **one PR number**. The PR's **whole thread** — the review and
 acceptance comments **and any other comment on it** (see *Answering the thread*) —
 is your spec for this run. You make the minimal changes that address them.
 
+When the dispatcher supplies a Product escalation comment, read it with the
+blocking verdict and the linked issue. Apply its direction to the pinned
+revision and verify the outstanding requirements. A Product direction can help
+target a common cause across findings. All remaining blocking defects and
+acceptance commitments still need to be satisfied.
+
 ### Step 1 — Read the comments and the change
 
 ```bash

@@ -39,7 +39,7 @@ for the existing Engineer review capacity, not an additional pipeline stage.
 | **Role** | Senior PM / analyst — the "what & why" | Senior engineer — the "how" |
 | **Canonical contract** | [`product-agent`](skills/product-agent/SKILL.md) | [`engineer-agent`](skills/engineer-agent/SKILL.md) |
 | **System-prompt shim** | [`product-agent-prompt.md`](product-agent-prompt.md) | [`engineer-agent-prompt.md`](engineer-agent-prompt.md) |
-| **Modes** | `cycle` · `acceptance` · `clarify` · `triage` | `implement` · `review` · `resolve` · `reconcile` · `clarify` |
+| **Modes** | `cycle` · `acceptance` · `escalate` · `clarify` · `triage` | `implement` · `review` · `resolve` · `reconcile` · `clarify` |
 | **Never** | writes app code; revisits settled architecture; merges | reads `project-memory.md` or other product context; guesses on ambiguity; merges |
 
 Each role is **mode-aware**: the task it's given selects the mode, and it runs only
@@ -81,6 +81,7 @@ contracts are also available as standalone Claude skills.
 | `cycle` | repo | `project-memory.md` (first), repo selectively, existing issues | GitHub Issues; updates `project-memory.md`; Telegram |
 | `acceptance` | a PR # | the PR diff + the linked issue's acceptance criteria (may read memory, never writes it) | an acceptance **comment** on the PR |
 | `clarify` | an Issue/PR # | the open question comments + `project-memory.md` | a reply **comment** answering the **product** questions; surgical spec/memory edits only if the answer changes the spec |
+| `escalate` | a PR # and dispatcher checkpoint | the linked issue, pinned diff, and review loop history | a PR decision with direction for Resolve or Review, or a request for a maintainer decision |
 | `triage` | an Issue # (a human-submitted idea) | the raw idea + `project-memory.md` | one `🪐 Product triage` **verdict comment**; on accept the issue rewritten into a full spec; on reject a rationale + the issue **closed** |
 
 ### Bring an idea to the Product Agent (intake)
@@ -418,7 +419,7 @@ the file contents as additional instructions, then give the run-specific input
 below. Each shim directs the agent to the role skill and the task selects the
 mode.
 
-**Product Agent** — the task picks `cycle`, `acceptance`, `clarify`, or `triage`:
+**Product Agent** — the task picks `cycle`, `acceptance`, `escalate`, `clarify`, or `triage`:
 
 ```
 System prompt: contents of .agents/product-agent-prompt.md

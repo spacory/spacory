@@ -60,6 +60,17 @@ test("wake targets include PR opens, human pushes, agent labels and pending clar
   );
   assert.deepEqual(
     webhookTarget(
+      "pull_request",
+      payload("labeled", {
+        pull_request: pr,
+        label: { name: "agent:escalate" },
+      }),
+      repository,
+    ),
+    prTarget,
+  );
+  assert.deepEqual(
+    webhookTarget(
       "pull_request_review_comment",
       payload("created", { pull_request: pr }),
       repository,

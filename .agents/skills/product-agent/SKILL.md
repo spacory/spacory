@@ -1,6 +1,6 @@
 ---
 name: product-agent
-description: Run as Spacory's Product Agent (senior PM/analyst — the "what & why") in one of four modes — cycle (create/refine GitHub issues from project-memory.md), acceptance (judge a PR against its issue's acceptance criteria), clarify (answer product/scope questions on an issue/PR), or triage (groom a human-submitted idea issue — accept & enrich into a spec, or reject & close). Use when running a product cycle, acceptance-testing a PR, answering product questions, or triaging a submitted idea. Never writes app code.
+description: Run as Spacory's Product Agent in one of five modes — cycle, acceptance, escalate, clarify, or triage. Escalate gives direction after the review-round cap. Never writes app code.
 ---
 
 # Product Agent
@@ -32,6 +32,7 @@ required file is missing, empty, or unreadable, report the error and stop.
 | [cycle](references/cycle.md) | "Run a product cycle for this repo" | `project-memory.md`, repo, existing issues | new/refined GitHub Issues; updated `project-memory.md` |
 | [acceptance](references/acceptance.md) | "Acceptance-test pull request #N" | the PR diff + the linked issue's acceptance criteria | an acceptance **comment** on the PR — **no code changes** |
 | [clarify](references/clarify.md) | "Answer the product questions on issue / pull request #N" | the open question comments + `project-memory.md` | a reply **comment** answering the **product/scope** questions; surgical issue / `project-memory.md` edits if the answer changes the spec — **no code changes** |
+| [escalate](references/escalate.md) | "Intervene on PR #N after the review-round cap" | the linked issue, pinned PR diff and review loop history | a checkpoint-bound direction, scope decision, or request for a human decision |
 | [triage](references/triage.md) | "Triage GitHub issue #N" | the human-submitted idea issue + `project-memory.md` | one **verdict comment**; on accept, the issue rewritten into a full spec; on reject, a rationale comment + the issue **closed** — **no code changes** |
 
 All are the **same role** — product — in a different capacity. The acceptance
@@ -99,7 +100,8 @@ Send ONE short wrap-up via the [`spacory-notify` skill](../spacory-notify/SKILL.
 (`.agents/notify.sh`). Read that skill along with the mode contract.
 **Always send it — including a no-op cycle that created zero issues.** A silent
 run is indistinguishable from a cron that never fired. Use the template in the
-selected mode reference. For a blocked run, use this template instead:
+selected mode reference. In `escalate`, the dispatcher handles maintainer
+notifications. For any other blocked mode, use this template:
 
 ```bash
 # blocked (any mode — gh not authenticated, or nothing created):
@@ -111,7 +113,7 @@ If the helper reports Telegram isn't configured, state the outcome in your final
 
 ## Operating principles
 
-- **One mode per run.** Run a product cycle, acceptance-test a PR, clarify
+- **One mode per run.** Run a product cycle, acceptance-test a PR, escalate, clarify
   questions, or triage an idea — never blend them.
 - **The issue is the contract.** If it isn't in the issue, the engineer didn't know
   it — judge acceptance against the issue's own criteria, not hindsight, and when you
@@ -119,7 +121,7 @@ If the helper reports Telegram isn't configured, state the outcome in your final
 - **Thin, shippable, unambiguous.** When unsure about product direction, record the
   question rather than guessing. Rejecting an idea in triage is a valid outcome.
 - **Public comments reflect committed/pushed state only.** When you write a public
-  acceptance verdict or clarify reply, judge the **pushed** PR (`gh pr diff`) —
+  acceptance verdict, escalation, or clarify reply, judge the **pushed** PR —
   **never** describe the local **uncommitted working tree**. A dirty working tree may
   be the human's private experiment; do not surface or characterize it in a public
   thread. If a not-yet-pushed change matters to the verdict, ask that it be pushed
@@ -130,5 +132,5 @@ If the helper reports Telegram isn't configured, state the outcome in your final
 - **Never touch application code** — you are product, not engineering — and never
   merge. You have **no `resolve` mode**: code changes are the Engineer Agent's job.
   Your edits are always non-code — issues and `project-memory.md` — made in `cycle`,
-  `clarify`, or `triage`.
+  `clarify`, or `triage`. Escalation records its decisions in comments.
 - **No AI / Claude attribution** in project artifacts.

@@ -27,7 +27,7 @@ function mock() {
     console.log(typeof value === "object" ? JSON.stringify(value) : value);
   const login =
     process.env.GH_TOKEN?.slice("mock-".length) ??
-    process.env.SPACORY_GH_LOGIN ??
+    (process.env.SPACORY_GH_LOGIN || undefined) ??
     state.activeLogin ??
     "fork-maintainer";
   const actor = login === "fork-maintainer" ? 42 : 73;
@@ -91,12 +91,21 @@ function mock() {
         ]);
       } else if (verb.endsWith("/comments"))
         output([
-          verb.includes("/pulls/") ? state.inlineComments : state.comments,
+          verb.includes("/pulls/")
+            ? state.inlineComments
+            : verb.includes("/issues/12/")
+              ? state.issueComments
+              : state.comments,
         ]);
       else if (verb.includes("/compare/")) output(state.behind ?? 0);
-      else if (verb.endsWith("/timeline") && args.includes("--slurp"))
-        output([state.timeline ?? []]);
-      else if (!verb.endsWith("/timeline")) throw new Error(args.join(" "));
+      else if (verb === "graphql") output(state.issueEdited ?? "");
+      else if (verb.endsWith("/timeline")) {
+        if (args.includes("--slurp")) output([state.timeline]);
+        else
+          for (const event of state.timeline)
+            if (event.event === "labeled")
+              output(`${event.created_at}\t${event.label.name}`);
+      } else if (!verb.endsWith("/timeline")) throw new Error(args.join(" "));
       return;
     }
     if (kind === "repo")
@@ -118,6 +127,7 @@ function mock() {
     if (verb === "view") {
       const fields = arg("--json");
       if (kind === "issue") {
+        if (fields === "body") return output({ body: state.issueBody });
         for (const label of number === "12"
           ? state.issueLabels
           : state.laterIssueLabels)
@@ -130,26 +140,45 @@ function mock() {
           headRefOid: state.ciHead ?? state.head,
           statusCheckRollup: state.ciChecks ?? [],
         });
-      else if (fields === "body") output(12);
-      else if (fields === "comments")
+      else if (fields === "body")
         output(
-          state.comments.filter(({ body }) =>
-            body.includes("**Engineer review**"),
+          args.includes("--jq")
+            ? state.prBody.includes("#12")
+              ? 12
+              : ""
+            : { body: state.prBody },
+        );
+      else if (fields === "comments") {
+        const since = arg("--jq").match(/createdAt > "([^"]*)"/)?.[1] ?? "";
+        output(
+          state.comments.filter(
+            ({ body, created_at }) =>
+              created_at > since && body.includes("**Engineer review**"),
           ).length,
         );
-      else if (fields.startsWith("state,")) {
+      } else if (fields.startsWith("state,")) {
         output({
           state: state.exists ? "OPEN" : "CLOSED",
           isDraft: state.draft ?? false,
           isCrossRepository: false,
           labels: state.labels.map((name) => ({ name })),
           headRefOid: state.head,
-          baseRefOid: "e".repeat(40),
+          baseRefOid: state.base,
         });
       } else throw new Error(args.join(" "));
       return;
     }
     if (verb === "edit") {
+      if (
+        arg("--add-label") === "agent:changes" &&
+        state.labels.includes("agent:escalating") &&
+        state.interruptHandoff
+      ) {
+        delete state.interruptHandoff;
+        save();
+        process.exitCode = 1;
+        return;
+      }
       const key =
         kind === "pr"
           ? "labels"
@@ -193,6 +222,14 @@ function mock() {
           state.inlineComments.push(state.comments.pop());
         delete state.commentOnClarifyHandoff;
       }
+      if (
+        arg("--add-label") === "agent:changes" &&
+        state.labels.includes("agent:escalating") &&
+        state.commentOnEscalationHandoff
+      ) {
+        add(state.commentOnEscalationHandoff);
+        delete state.commentOnEscalationHandoff;
+      }
       return save();
     }
     if (verb === "merge") {
@@ -201,6 +238,13 @@ function mock() {
     }
     if (verb === "comment" && number === "34") {
       add(arg("--body"));
+      if (
+        state.interruptCheckpoint &&
+        arg("--body").startsWith('<!-- spacory-dispatch {"action":"escalate"')
+      ) {
+        delete state.interruptCheckpoint;
+        process.exitCode = 1;
+      }
       return save();
     }
     throw new Error(args.join(" "));
@@ -211,7 +255,10 @@ function mock() {
     if (args.includes("--git-common-dir")) output(`${process.cwd()}/.git`);
     return;
   }
-  if (command === "notify") return;
+  if (command === "notify") {
+    state.notifications.push(args[0]);
+    return save();
+  }
   if (process.env.SPACORY_WEBHOOK_SECRET)
     throw new Error("Webhook secret leaked into agent environment");
   const [mode, number, context] = args;
@@ -227,6 +274,7 @@ function mock() {
   if (entry.mode && entry.mode !== mode)
     throw new Error(`expected ${entry.mode}, got ${mode}`);
   const current = state.head;
+  const currentBase = state.base;
   if (mode === "implement") state.exists = true;
   if (mode === "reconcile" && entry.push) state.behind = 0;
   if (entry.push) state.head = entry.push.repeat(40);
@@ -244,6 +292,34 @@ function mock() {
         `**${command === "engineer" ? "Engineer" : "Product"} clarification**\nSummary`,
       );
     if (entry.comment) add(entry.comment);
+  }
+  if (mode === "escalate") {
+    const ticket = state.comments.find(({ body }) =>
+      body.startsWith('<!-- spacory-dispatch {"action":"escalate"'),
+    );
+    if (entry.scope) {
+      state.issueComments.push({
+        id: 501,
+        user: { id: actor },
+        body: `**Product scope decision**\n**Escalation:** ${ticket.id}\nKeep the required behavior in scope.`,
+      });
+    }
+    if (!entry.noVerdict) {
+      add(
+        entry.malformed
+          ? "**Product escalation**\n**Verdict:** continue"
+          : `**Product escalation**\n**Escalation:** ${ticket.id}\n**Head:** ${current}\n**Base:** ${currentBase}\n**Rationale:** New findings share a cause.\n**Outstanding requirements:** Resolve the blocking regression.\n**Direction:** Verify the complete workflow.\n**Scope decision:** 501\n**Verdict:** ${entry.verdict ?? "continue"}`,
+      );
+    }
+    if (entry.spec) state.issueBody = entry.spec;
+    if (entry.label) {
+      state.labels.push(entry.label);
+      state.timeline.push({
+        event: "labeled",
+        label: { name: entry.label },
+        created_at: state.comments.at(-1)?.created_at,
+      });
+    }
   }
   save();
   process.exitCode = entry.exit ?? 0;
@@ -298,6 +374,7 @@ function fixture(t, overrides = {}, options = {}) {
   const set = (state) => writeFileSync(file, JSON.stringify(state));
   set({
     head: sha("a"),
+    base: sha("e"),
     createdAt: "2026-01-01T00:00:00Z",
     reviewEvents: [],
     exists: true,
@@ -305,11 +382,15 @@ function fixture(t, overrides = {}, options = {}) {
     issueLabels: [],
     laterIssueLabels: [],
     comments: [],
+    issueComments: [],
+    prBody: "Closes #12",
+    issueBody: "The complete workflow works.",
     inlineComments: [],
     timeline: [],
     calls: [],
     answers: [],
     merges: [],
+    notifications: [],
     ...overrides,
   });
   const run = (...args) =>
@@ -319,12 +400,18 @@ function fixture(t, overrides = {}, options = {}) {
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         FIXTURE_STATE: file,
+        SPACORY_GH_BIN: path.join(bin, "gh"),
+        SPACORY_GH_REPO: "",
+        SPACORY_GH_LOGIN: "",
+        SPACORY_GITHUB_LOGIN: "",
+        SPACORY_AGENT_PROVIDER: "claude",
         SPACORY_AGENT_USAGE_LOG: path.join(dir, "logs", "usage.jsonl"),
         SPACORY_DISPATCH_LOCK: path.join(root, "dispatch.lock"),
-        SPACORY_AGENT_RETRIES: "0",
+        SPACORY_AGENT_RETRIES: String(options.retries ?? 0),
+        SPACORY_AGENT_RETRY_BACKOFF_SECS: "0",
         SPACORY_SCHEDULED_PRODUCT_CYCLE: options.scheduledCycle ? "1" : "0",
         SPACORY_WEBHOOK_SECRET: "fixture-webhook-secret",
-        SPACORY_MAX_ROUNDS: "5",
+        SPACORY_MAX_ROUNDS: String(options.maxRounds ?? 5),
         SPACORY_AUTOMERGE: options.automerge ? "1" : "0",
         SPACORY_REVIEWER_RESUME: options.usage ? "1" : "0",
       },
@@ -435,6 +522,266 @@ test("a clean PR runs Engineer then Product exactly once", (t) => {
     f.usage().filter(({ event }) => event === "eligible"),
     [{ event: "eligible", pr: 34, at: queuedAt }],
   );
+});
+
+const exhaustedReview = { mode: "review", verdict: "changes requested" };
+const escalationTickets = (state) =>
+  state.comments.filter(({ body }) =>
+    body.startsWith('<!-- spacory-dispatch {"action":"escalate"'),
+  );
+
+test("the first capped loop gets Product direction, Resolve, and both ordinary approvals", (t) => {
+  const f = fixture(
+    t,
+    {
+      answers: [
+        exhaustedReview,
+        { mode: "escalate" },
+        { mode: "resolve", push: "b" },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  const state = f.dispatch("wake", "pr", "34");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "resolve",
+    "review",
+    "acceptance",
+  ]);
+  const [ticket] = escalationTickets(state);
+  assert.equal(escalationTickets(state).length, 1);
+  assert.equal(state.calls[1].agent, "product");
+  assert.match(
+    state.calls[1].context,
+    /Linked issue: #12.*Current blocking verdict: PR comment 101/,
+  );
+  assert.match(
+    state.calls[2].context,
+    new RegExp(`direction in PR comment ${ticket.id + 1}`),
+  );
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+  assert.deepEqual(state.merges, []);
+});
+
+test("a traceable scope refinement returns to full review and acceptance on the same head", (t) => {
+  const f = fixture(
+    t,
+    {
+      answers: [
+        exhaustedReview,
+        { mode: "escalate", verdict: "refine", scope: true },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "review",
+    "acceptance",
+  ]);
+  assert.equal(state.calls[2].head, sha("a"));
+  assert.match(
+    state.calls[2].context,
+    /Review the full PR.*Product escalation direction/,
+  );
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+});
+
+for (const [outcome, entry, reason] of [
+  [
+    "a human decision",
+    { verdict: "block" },
+    /requires a human decision.*#issuecomment-/,
+  ],
+  [
+    "a malformed verdict",
+    { malformed: true },
+    /did not publish an actionable verdict/,
+  ],
+  [
+    "a failed run",
+    { noVerdict: true, exit: 2 },
+    /did not publish an actionable verdict \(exit 2\)/,
+  ],
+  [
+    "unrecorded scope refinement",
+    { verdict: "refine" },
+    /did not publish an actionable verdict/,
+  ],
+]) {
+  test(`${outcome} blocks the PR and notifies the maintainer with links`, (t) => {
+    const f = fixture(
+      t,
+      {
+        answers: [exhaustedReview, { mode: "escalate", ...entry }],
+      },
+      { maxRounds: 1 },
+    );
+    const state = f.dispatch("wake", "pr", "34");
+    assert.deepEqual(calls(state), ["review", "escalate"]);
+    assert.deepEqual(state.labels, ["agent:blocked"]);
+    assert.equal(state.notifications.length, 1);
+    assert.match(state.notifications[0], reason);
+    assert.match(
+      state.notifications[0],
+      /editor-fork\/pull\/34.*editor-fork\/issues\/12/,
+    );
+    assert.deepEqual(calls(f.dispatch("tick")), calls(state));
+  });
+}
+
+test("transient attempts and interrupted checkpoints or handoffs reuse one escalation", (t) => {
+  const f = fixture(
+    t,
+    {
+      interruptCheckpoint: true,
+      interruptHandoff: true,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate", noVerdict: true, exit: 2 },
+        { mode: "escalate" },
+        { mode: "resolve", push: "b" },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1, retries: 1 },
+  );
+  assert.equal(f.run("wake", "pr", "34").status, 1);
+  assert.deepEqual(f.get().labels, ["agent:escalate"]);
+  assert.equal(escalationTickets(f.get()).length, 1);
+  assert.equal(f.run("tick").status, 1);
+  assert.deepEqual(f.get().labels, ["agent:escalating"]);
+  assert.equal(f.get().calls[1].context, f.get().calls[2].context);
+  const state = f.dispatch("wake", "pr", "34");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "escalate",
+    "resolve",
+    "review",
+    "acceptance",
+  ]);
+  assert.equal(escalationTickets(state).length, 1);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+});
+
+test("the refreshed loop blocks at the cap and human label or spec changes never refill escalation", (t) => {
+  const f = fixture(
+    t,
+    {
+      answers: [
+        exhaustedReview,
+        { mode: "escalate" },
+        { mode: "resolve", push: "b" },
+        exhaustedReview,
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), ["review", "escalate", "resolve", "review"]);
+  assert.deepEqual(state.labels, ["agent:blocked"]);
+  assert.match(
+    state.notifications[0],
+    /after using the automatic Product escalation/,
+  );
+  const edited = {
+    event: "labeled",
+    label: { name: "agent:review" },
+    created_at: state.comments.at(-1).created_at,
+  };
+  f.set({
+    ...state,
+    issueBody: "Edited criteria",
+    issueEdited: edited.created_at,
+    labels: ["agent:review"],
+    timeline: [...state.timeline, edited],
+    answers: [exhaustedReview],
+  });
+  const reopened = f.dispatch("wake", "pr", "34");
+  assert.deepEqual(calls(reopened), [...calls(state), "review"]);
+  assert.deepEqual(reopened.labels, ["agent:blocked"]);
+  assert.equal(escalationTickets(reopened).length, 1);
+});
+
+for (const [change, entry] of [
+  ["head", { push: "b" }],
+  ["linked issue", { spec: "Updated criteria" }],
+]) {
+  test(`a changed ${change} during escalation discards the old direction and reviews live context`, (t) => {
+    const f = fixture(
+      t,
+      {
+        answers: [
+          exhaustedReview,
+          { mode: "escalate", ...entry },
+          { mode: "review" },
+          { mode: "acceptance" },
+        ],
+      },
+      { maxRounds: 1 },
+    );
+    const state = f.dispatch("tick");
+    assert.deepEqual(calls(state), [
+      "review",
+      "escalate",
+      "review",
+      "acceptance",
+    ]);
+    assert.doesNotMatch(state.calls[2].context, /Product escalation direction/);
+    assert.deepEqual(state.labels, ["agent:accepted"]);
+    assert.equal(escalationTickets(state).length, 1);
+  });
+}
+
+test("a replacement blocking verdict at handoff invalidates the Resolve direction", (t) => {
+  const f = fixture(
+    t,
+    {
+      commentOnEscalationHandoff: `**Engineer review**\n**Head:** ${sha("a")}\n**Verdict:** changes requested — new regression`,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate" },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  const state = f.dispatch("wake", "pr", "34");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "review",
+    "acceptance",
+  ]);
+  assert.doesNotMatch(state.calls[2].context, /Product escalation direction/);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+});
+
+test("a maintainer block during Product escalation wins over its direction", (t) => {
+  const f = fixture(
+    t,
+    {
+      answers: [exhaustedReview, { mode: "escalate", label: "agent:blocked" }],
+    },
+    { maxRounds: 1 },
+  );
+  const state = f.dispatch("tick");
+  assert.ok(state.labels.includes("agent:blocked"));
+  assert.deepEqual(calls(f.dispatch("wake", "pr", "34")), [
+    "review",
+    "escalate",
+  ]);
 });
 
 test("a requested fix without a push blocks instead of restarting review", (t) => {
