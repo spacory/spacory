@@ -39,6 +39,7 @@ const stages = new Set([
   "agent:accepted",
 ]);
 const sha = /^[0-9a-f]{40}$/;
+const sha256 = /^[0-9a-f]{64}$/;
 const numberId = /^[1-9][0-9]*$/;
 const requestId = /^(?:comment|inline)-[0-9]+$/;
 const maintainer = new Set(["OWNER", "MEMBER", "COLLABORATOR"]);
@@ -61,15 +62,18 @@ function recordFrom(body) {
       Array.isArray(record.requests) &&
       record.requests.every((id) => requestId.test(id)) &&
       (record.role === undefined || clarificationRoles.has(record.role)) &&
+      (record.escalationDigest === undefined ||
+        sha256.test(record.escalationDigest)) &&
       (record.action !== "escalation-block" ||
         (escalationBlockStages.has(record.stage) &&
           typeof record.reason === "string" &&
-          record.reason.length > 0)) &&
+          record.reason.length > 0 &&
+          (record.base === undefined || sha.test(record.base)))) &&
       (record.action !== "escalate" ||
         (sha.test(record.base) &&
           numberId.test(record.issue) &&
           numberId.test(record.finding) &&
-          /^[a-f0-9]{64}$/.test(record.spec)))
+          sha256.test(record.spec)))
     )
       return record;
   } catch {
@@ -205,6 +209,7 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
         reviewCheckpoints.push({
           id: comment.id,
           finding: currentFinding(result, pr.headRefOid),
+          escalationDigest: record.escalationDigest,
         });
       }
       started[action] = {
@@ -238,7 +243,8 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
     }
     if (escalation) {
       const decision = escalationVerdict(comment.body ?? "", escalation);
-      if (decision) interventions.push({ ...decision, id: comment.id });
+      if (decision)
+        interventions.push({ ...decision, id: comment.id, body: comment.body });
     }
     if (started.clarify) {
       const reply = (comment.body ?? "")
@@ -520,15 +526,20 @@ function escalationHandoff(timeline, state, exit) {
     return handoff;
 }
 
-function pendingEscalationBlock(number, recovery, evidence) {
+function pendingEscalationBlock(number, recovery, evidence, escalationDigest) {
   const { state, escalationBlock: block } = recovery;
   if (!block) return "";
   // Keep the source label until notification succeeds so the ordinary
   // wake and tick queues can discover an interrupted transition.
   const blocked = state.stage === "blocked";
+  // Once the label is applied, finish delivering the recorded block notice.
+  // Before it is applied, the evidence must still justify the transition.
   const hasSource = blocked
     ? state.extraLabels.split(",").includes(`agent:${block.stage}`)
-    : state.stage === block.stage && state.head === block.head;
+    : state.stage === block.stage &&
+      state.head === block.head &&
+      state.base === block.base &&
+      escalationDigest === (block.escalationDigest ?? "");
   if (!hasSource) return "";
   const timeline = prTimeline(number, evidence);
   const start = commentPosition(timeline, block.commentId);
@@ -550,9 +561,9 @@ function escalationState(number, recovery, actor, comments, evidence) {
     escalationFinding: escalation?.finding ?? "",
     escalationHandoff: false,
     escalationReason: "",
-    escalationBlockReason: pendingEscalationBlock(number, recovery, evidence),
+    escalationDigest: "",
   };
-  if (!escalation || field.escalationBlockReason) return field;
+  if (!escalation) return field;
   const active = ["escalate", "escalating"].includes(state.stage);
   if (
     !active &&
@@ -572,17 +583,18 @@ function escalationState(number, recovery, actor, comments, evidence) {
   const handoffIndex = handoff ? timeline.indexOf(handoff) : -1;
   // A checkpoint clears the live verdicts. Validate against the finding it
   // actually superseded, even if a later retry posted another checkpoint.
-  const review =
+  const reviews =
     handoff?.label.name === "agent:review"
-      ? reviewCheckpoints.find(
+      ? reviewCheckpoints.filter(
           ({ id }) => commentPosition(timeline, id) > handoffIndex,
         )
-      : undefined;
-  const finding = review ? review.finding : recovery.finding;
+      : [];
+  const finding = reviews.length ? reviews[0].finding : recovery.finding;
   if (
     state.head !== escalation.head ||
     state.base !== escalation.base ||
-    String(finding?.id) !== escalation.finding
+    String(finding?.id) !== escalation.finding ||
+    (state.stage === "review" && reviews.length && recovery.finding)
   )
     return field;
   const blocker = comments.find(({ id }) => String(id) === escalation.finding);
@@ -594,6 +606,7 @@ function escalationState(number, recovery, actor, comments, evidence) {
   if (spec !== escalation.spec) return field;
   field.escalationStatus = "pending";
   let scopeDecisions;
+  let scopeDecision;
   const intervention = interventions.find(({ id, verdict, scope }) => {
     if (handoff) {
       const position = commentPosition(timeline, id);
@@ -601,7 +614,7 @@ function escalationState(number, recovery, actor, comments, evidence) {
     }
     if (verdict !== "refine") return true;
     scopeDecisions ??= paginated(`repos/:owner/:repo/issues/${issue}/comments`);
-    return scopeDecisions.some(
+    scopeDecision = scopeDecisions.find(
       (decision) =>
         String(decision.id) === scope &&
         String(decision.user?.id) === actor &&
@@ -609,11 +622,33 @@ function escalationState(number, recovery, actor, comments, evidence) {
           `**Product scope decision**\n**Escalation:** ${escalation.commentId}\n`,
         ),
     );
+    return Boolean(scopeDecision);
   });
   if (!intervention) return field;
   const direction =
     handoff && (handoff.label.name === "agent:changes" ? "continue" : "refine");
   if (direction && intervention.verdict !== direction) return field;
+  const escalationDigest = createHash("sha256")
+    .update(
+      JSON.stringify([
+        intervention.id,
+        intervention.body,
+        scopeDecision?.id,
+        scopeDecision?.body,
+      ]),
+    )
+    .digest("hex");
+  // The first checkpoint pins the direction for this handoff. A retry or
+  // recovery must preserve that binding before its verdict can count.
+  if (
+    reviews.length &&
+    (reviews[0].escalationDigest !== escalationDigest ||
+      reviews.at(-1).escalationDigest !== escalationDigest)
+  ) {
+    field.escalationStatus = "stale";
+    return field;
+  }
+  field.escalationDigest = escalationDigest;
   field.escalationStatus = intervention.verdict;
   field.escalationDecision = intervention.id;
   // Keep the shell's field separator and Telegram Markdown out of the notice.
@@ -714,7 +749,15 @@ function postCheckpoint(number, record) {
   gh("pr", "comment", number, "--body", `${prefix}${encoded} -->`);
 }
 
-function main([command, number, action, head, requests = "", role]) {
+function main([
+  command,
+  number,
+  action,
+  head,
+  requests = "",
+  role,
+  escalationDigest = "",
+]) {
   if (!/^[1-9][0-9]*$/.test(number)) throw new Error("Invalid GitHub number");
   if (command === "check-actor") {
     checkExistingActor(number);
@@ -726,14 +769,22 @@ function main([command, number, action, head, requests = "", role]) {
     return;
   }
   if (command === "block-escalation") {
-    const [revision, stage, reason] = [action, head, requests];
-    if (!sha.test(revision) || !escalationBlockStages.has(stage) || !reason)
+    const [revision, stage, reason, base] = [action, head, requests, role];
+    if (
+      !sha.test(revision) ||
+      !escalationBlockStages.has(stage) ||
+      !reason ||
+      !sha.test(base) ||
+      (escalationDigest && !sha256.test(escalationDigest))
+    )
       throw new Error("Invalid escalation block checkpoint");
     postCheckpoint(number, {
       action: "escalation-block",
       head: revision,
       requests: [],
       stage,
+      base,
+      escalationDigest: escalationDigest || undefined,
       reason: reason.replace(/[|\r\n]/g, " "),
     });
     return;
@@ -746,11 +797,19 @@ function main([command, number, action, head, requests = "", role]) {
       action === "escalation-block" ||
       !sha.test(head) ||
       !ids.every((id) => requestId.test(id)) ||
-      (role !== undefined && !clarificationRoles.has(role))
+      (role && !clarificationRoles.has(role)) ||
+      (escalationDigest &&
+        (action !== "review" || !sha256.test(escalationDigest)))
     ) {
       throw new Error("Invalid dispatcher checkpoint");
     }
-    postCheckpoint(number, { action, head, requests: ids, role });
+    postCheckpoint(number, {
+      action,
+      head,
+      requests: ids,
+      role: role || undefined,
+      escalationDigest: escalationDigest || undefined,
+    });
     return;
   }
   if (command !== "read" && command !== "begin-escalation")
@@ -806,10 +865,23 @@ function main([command, number, action, head, requests = "", role]) {
     postCheckpoint(number, record);
     return;
   }
+  const escalation = escalationState(
+    number,
+    recovery,
+    actor,
+    comments,
+    evidence,
+  );
   console.log(
     Object.values({
       ...recovery.state,
-      ...escalationState(number, recovery, actor, comments, evidence),
+      ...escalation,
+      escalationBlockReason: pendingEscalationBlock(
+        number,
+        recovery,
+        evidence,
+        escalation.escalationDigest,
+      ),
     }).join("|"),
   );
 }

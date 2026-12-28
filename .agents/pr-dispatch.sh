@@ -13,7 +13,8 @@ read_pr() {
     PR_RECONCILE_HEAD PR_CLARIFY_ROLE PR_REQUESTS PR_CLARIFY_ENDED PR_ACTIVE_CLARIFICATION \
     PR_ACTIVE_CLARIFY_ROLE PR_CLARIFY_REPLIES PR_EXTRA_LABELS PR_CONDITIONAL_CLARIFY_HEAD \
     PR_ESCALATION_ID PR_ESCALATION_STATUS PR_ESCALATION_DECISION PR_ESCALATION_ISSUE \
-    PR_ESCALATION_FINDING PR_ESCALATION_HANDOFF PR_ESCALATION_REASON PR_ESCALATION_BLOCK_REASON <<<"$state"
+    PR_ESCALATION_FINDING PR_ESCALATION_HANDOFF PR_ESCALATION_REASON PR_ESCALATION_DIGEST \
+    PR_ESCALATION_BLOCK_REASON <<<"$state"
 }
 
 escalation_direction() {
@@ -32,7 +33,8 @@ block_escalation() {
   if [ -n "$PR_ESCALATION_ISSUE" ]; then
     links="$links · $url/issues/$PR_ESCALATION_ISSUE"
   fi
-  node "$SCRIPT_DIR/pr-state.mjs" block-escalation "$pr" "$PR_HEAD" "$PR_STAGE" "$reason ($links)"
+  node "$SCRIPT_DIR/pr-state.mjs" block-escalation "$pr" "$PR_HEAD" "$PR_STAGE" "$reason ($links)" \
+    "$PR_BASE" "$PR_ESCALATION_DIGEST"
 }
 
 finish_escalation_block() {
@@ -150,6 +152,7 @@ reviewer_session() {
 
 run_pr_verdict() {  # PR, review | acceptance
   local pr="$1" mode="$2" head="$PR_HEAD" base="$PR_BASE" handoff="$PR_ESCALATION_HANDOFF"
+  local digest="$PR_ESCALATION_DIGEST"
   local attempt=1 rc=0 verdict='none' live resume='' previous='' direction=''
   local context="Review the pinned head $head against base $PR_BASE. Inspect $PR_BASE...$head. If the pinned commit is unavailable, stop without posting a verdict. Include exactly '**Head:** $head' in the verdict comment."
   if [ "$mode" = acceptance ]; then
@@ -167,7 +170,11 @@ run_pr_verdict() {  # PR, review | acceptance
     node "$SCRIPT_DIR/usage.mjs" track-eligible "$pr" || true
   fi
   while :; do
-    checkpoint "$pr" "$mode" "$head"
+    if [ "$mode" = review ] && [ "$handoff" = true ]; then
+      checkpoint "$pr" review "$head" "" "" "$digest"
+    else
+      checkpoint "$pr" "$mode" "$head"
+    fi
     move_pr "$pr" reviewing
     live="$(pr_head_sha "$pr")"
     [ "$live" = "$head" ] || return 0
@@ -179,7 +186,12 @@ run_pr_verdict() {  # PR, review | acceptance
       # Let the selector discard or block a stale handoff before any runner
       # sees its direction or uses a verdict from the old context.
       [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" = refine ] &&
-        [ "$PR_BASE" = "$base" ] || return 0
+        [ "$PR_BASE" = "$base" ] && [ "$PR_ESCALATION_DIGEST" = "$digest" ] || return 0
+      # A blocker posted after the checkpoint can supersede Product's direction.
+      if [ "$PR_ENGINEER" = changes ] || [ "$PR_PRODUCT" = changes ]; then
+        discard_escalation_handoff "$pr"
+        return
+      fi
       direction="$(escalation_direction)"
     fi
     if [ "$mode" = review ]; then
@@ -191,7 +203,8 @@ run_pr_verdict() {  # PR, review | acceptance
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] && [ "$PR_HEAD" = "$head" ] && [ "$PR_STAGE" = reviewing ] || return 0
     if [ "$handoff" = true ] && { [ "$PR_ESCALATION_HANDOFF" != true ] ||
-      [ "$PR_ESCALATION_STATUS" != refine ] || [ "$PR_BASE" != "$base" ]; }; then
+      [ "$PR_ESCALATION_STATUS" != refine ] || [ "$PR_BASE" != "$base" ] ||
+      [ "$PR_ESCALATION_DIGEST" != "$digest" ]; }; then
       return 0
     fi
     if [ "$mode" = review ]; then verdict="$PR_ENGINEER"; else verdict="$PR_PRODUCT"; fi

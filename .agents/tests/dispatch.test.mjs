@@ -270,12 +270,26 @@ function mock() {
       return save();
     }
     if (verb === "comment" && number === "34") {
-      add(arg("--body"));
+      const body = arg("--body");
+      add(body);
       if (
-        state.interruptCheckpoint &&
-        arg("--body").startsWith('<!-- spacory-dispatch {"action":"escalate"')
+        state.commentOnRefinementCheckpoint &&
+        body.startsWith('<!-- spacory-dispatch {"action":"review"') &&
+        state.comments.some(({ body }) =>
+          body.startsWith("**Product escalation**"),
+        )
+      ) {
+        add(state.commentOnRefinementCheckpoint);
+        delete state.commentOnRefinementCheckpoint;
+      }
+      if (
+        (state.interruptCheckpoint &&
+          body.startsWith('<!-- spacory-dispatch {"action":"escalate"')) ||
+        (state.interruptBlockCheckpoint &&
+          body.startsWith('<!-- spacory-dispatch {"action":"escalation-block"'))
       ) {
         delete state.interruptCheckpoint;
+        delete state.interruptBlockCheckpoint;
         process.exitCode = 1;
       }
       return save();
@@ -313,6 +327,16 @@ function mock() {
   if (entry.push) state.head = entry.push.repeat(40);
   if (entry.base) state.base = entry.base.repeat(40);
   if (entry.spec) state.issueBody = entry.spec;
+  if (entry.direction) {
+    const decision = state.comments.find(({ body }) =>
+      body.startsWith("**Product escalation**"),
+    );
+    decision.body = decision.body.replace(
+      "Verify the complete workflow.",
+      entry.direction,
+    );
+  }
+  if (entry.scopeEdit) state.issueComments[0].body += `\n${entry.scopeEdit}`;
   if (entry.interruptStateRead) state.interruptStateRead = true;
   if (!entry.noVerdict && (mode === "review" || mode === "acceptance")) {
     const role = mode === "review" ? "Engineer review" : "Product acceptance";
@@ -633,34 +657,41 @@ test("a traceable scope refinement returns to full review and acceptance on the 
   assert.deepEqual(state.labels, ["agent:accepted"]);
 });
 
-test("a replacement blocking verdict at refinement handoff suppresses the old Review direction", (t) => {
-  const f = fixture(
-    t,
-    {
-      commentOnEscalationHandoff: `**Engineer review**\n**Head:** ${sha("a")}\n**Verdict:** changes requested — new regression`,
-      answers: [
-        exhaustedReview,
-        { mode: "escalate", verdict: "refine", scope: true },
-        { mode: "review" },
-        { mode: "acceptance" },
-      ],
-    },
-    { maxRounds: 1 },
-  );
-  const state = f.dispatch("wake", "pr", "34");
-  assert.deepEqual(calls(state), [
-    "review",
-    "escalate",
-    "review",
-    "acceptance",
-  ]);
-  assert.doesNotMatch(state.calls[2].context, /Product escalation direction/);
-  assert.deepEqual(state.labels, ["agent:accepted"]);
-});
+for (const [when, trigger] of [
+  ["at refinement handoff", "commentOnEscalationHandoff"],
+  ["after the refinement review checkpoint", "commentOnRefinementCheckpoint"],
+]) {
+  test(`a replacement blocking verdict ${when} suppresses the old Review direction`, (t) => {
+    const f = fixture(
+      t,
+      {
+        [trigger]: `**Engineer review**\n**Head:** ${sha("a")}\n**Verdict:** changes requested — new regression`,
+        answers: [
+          exhaustedReview,
+          { mode: "escalate", verdict: "refine", scope: true },
+          { mode: "review" },
+          { mode: "acceptance" },
+        ],
+      },
+      { maxRounds: 1 },
+    );
+    const state = f.dispatch("wake", "pr", "34");
+    assert.deepEqual(calls(state), [
+      "review",
+      "escalate",
+      "review",
+      "acceptance",
+    ]);
+    assert.doesNotMatch(state.calls[2].context, /Product escalation direction/);
+    assert.deepEqual(state.labels, ["agent:accepted"]);
+  });
+}
 
 for (const [change, entry] of [
   ["base", { base: "f" }],
   ["issue body", { spec: "Updated criteria" }],
+  ["Product direction", { direction: "Verify the remaining workflow." }],
+  ["scope comment", { scopeEdit: "Keep one additional requirement in scope." }],
 ]) {
   test(`a changed ${change} invalidates the refinement review verdict before acceptance`, (t) => {
     const f = fixture(
@@ -690,36 +721,51 @@ for (const [change, entry] of [
   });
 }
 
-test("recovery revalidates a refinement approval already posted on the same head", (t) => {
-  const f = fixture(
-    t,
-    {
-      answers: [
-        exhaustedReview,
-        { mode: "escalate", verdict: "refine", scope: true },
-        { mode: "review", interruptStateRead: true },
-        { mode: "review" },
-        { mode: "acceptance" },
-      ],
-    },
-    { maxRounds: 1 },
-  );
-  assert.equal(f.run("tick").status, 1);
-  const interrupted = f.get();
-  assert.deepEqual(interrupted.labels, ["agent:reviewing"]);
-  assert.match(interrupted.comments.at(-1).body, /Verdict:\*\* approve/);
-  f.set({ ...interrupted, base: sha("f") });
-  const state = f.dispatch("tick");
-  assert.deepEqual(calls(state), [
-    "review",
-    "escalate",
-    "review",
-    "review",
-    "acceptance",
-  ]);
-  assert.doesNotMatch(state.calls[3].context, /Product escalation direction/);
-  assert.deepEqual(state.labels, ["agent:accepted"]);
-});
+for (const change of ["base", "direction", "scope"]) {
+  test(`recovery revalidates a refinement approval after the ${change} changes`, (t) => {
+    const f = fixture(
+      t,
+      {
+        answers: [
+          exhaustedReview,
+          { mode: "escalate", verdict: "refine", scope: true },
+          { mode: "review", interruptStateRead: true },
+          { mode: "review" },
+          { mode: "acceptance" },
+        ],
+      },
+      { maxRounds: 1 },
+    );
+    assert.equal(f.run("tick").status, 1);
+    const interrupted = f.get();
+    assert.deepEqual(interrupted.labels, ["agent:reviewing"]);
+    assert.match(interrupted.comments.at(-1).body, /Verdict:\*\* approve/);
+    if (change === "base") interrupted.base = sha("f");
+    if (change === "direction") {
+      const decision = interrupted.comments.find(({ body }) =>
+        body.startsWith("**Product escalation**"),
+      );
+      decision.body = decision.body.replace(
+        "Verify the complete workflow.",
+        "Verify the remaining workflow.",
+      );
+    }
+    if (change === "scope")
+      interrupted.issueComments[0].body +=
+        "\nKeep one additional requirement in scope.";
+    f.set(interrupted);
+    const state = f.dispatch("tick");
+    assert.deepEqual(calls(state), [
+      "review",
+      "escalate",
+      "review",
+      "review",
+      "acceptance",
+    ]);
+    assert.doesNotMatch(state.calls[3].context, /Product escalation direction/);
+    assert.deepEqual(state.labels, ["agent:accepted"]);
+  });
+}
 
 test("recovery requires valid Product evidence before starting an interrupted Resolve handoff", (t) => {
   const f = fixture(
@@ -804,6 +850,38 @@ test("an interrupted block delivers its pending notification and clears the esca
   assert.deepEqual(
     f.dispatch("wake", "pr", "34").notifications,
     state.notifications,
+  );
+});
+
+test("a base advance invalidates a pending Product block before the label is applied", (t) => {
+  const f = fixture(
+    t,
+    {
+      interruptBlockCheckpoint: true,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate", verdict: "block" },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  assert.equal(f.run("tick").status, 1);
+  const interrupted = f.get();
+  assert.deepEqual(interrupted.labels, ["agent:escalating"]);
+  assert.deepEqual(interrupted.notifications, []);
+  f.set({ ...interrupted, base: sha("f") });
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "review",
+    "acceptance",
+  ]);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+  assert.ok(
+    state.notifications.every((message) => !message.includes("blocked")),
   );
 });
 

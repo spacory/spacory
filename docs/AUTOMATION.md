@@ -65,14 +65,16 @@ on the linked issue. Optional deferrals are traceable to a follow-up issue.
 
 The shared dispatcher lock serializes wakes and scheduled recovery. Recovery
 reuses the checkpoint and any valid verdict. A changed revision, blocking
-verdict, or spec sends the live context back through review. The checkpoint
+verdict, or spec sends the live context back through review. Refinement review
+also checks that the Product direction and the linked scope comment still match
+the content recorded when the review started. The checkpoint
 remains spent across retries, restarts, edits, and relabeling. A second cap
 exhaustion, an inconclusive escalation, or a request for a human decision sets
 `agent:blocked` and sends the maintainer the reason and artifact links.
-The dispatcher records the reason before blocking and keeps the source label
-until the notification succeeds, so a later tick can finish an interrupted
-transition. An interruption between delivery and label cleanup can repeat the
-notification.
+The dispatcher records the reason before blocking and revalidates the evidence
+before applying a pending Product block. It keeps the source label until the
+notification succeeds, so a later tick can finish an interrupted transition.
+An interruption between delivery and label cleanup can repeat the notification.
 Maintainers can unblock and select the next pipeline stage as usual.
 
 ### Failed or interrupted work
