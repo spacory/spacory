@@ -14,6 +14,15 @@ const actions = new Set([
   "clarification-blocked",
   "clarified",
   "escalate",
+  "escalation-block",
+]);
+const escalationBlockStages = new Set([
+  "escalate",
+  "escalating",
+  "changes",
+  "resolving",
+  "review",
+  "reviewing",
 ]);
 const stages = new Set([
   "agent:blocked",
@@ -52,6 +61,10 @@ function recordFrom(body) {
       Array.isArray(record.requests) &&
       record.requests.every((id) => requestId.test(id)) &&
       (record.role === undefined || clarificationRoles.has(record.role)) &&
+      (record.action !== "escalation-block" ||
+        (escalationBlockStages.has(record.stage) &&
+          typeof record.reason === "string" &&
+          record.reason.length > 0)) &&
       (record.action !== "escalate" ||
         (sha.test(record.base) &&
           numberId.test(record.issue) &&
@@ -152,6 +165,12 @@ function reviewRequestedAfterBlock(timeline, clarification) {
     : (timeline[blocked].created_at ?? "") > clarification.createdAt;
 }
 
+function currentFinding(result, head) {
+  return [result.review, result.acceptance].find(
+    (verdict) => verdict?.head === head && verdict.verdict === "changes",
+  );
+}
+
 function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
   const result = {};
   const started = {};
@@ -161,7 +180,9 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
   let lastChanges;
   let clarifyReplies = new Set();
   let escalation;
-  let intervention;
+  let escalationBlock;
+  const interventions = [];
+  const reviewCheckpoints = [];
   for (const comment of comments) {
     if (String(comment.user?.id) !== actor) continue;
     const record = recordFrom(comment.body ?? "");
@@ -170,12 +191,22 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
         escalation ??= { ...record, commentId: comment.id };
         continue;
       }
+      if (record.action === "escalation-block") {
+        escalationBlock = { ...record, commentId: comment.id };
+        continue;
+      }
       if (record.action === "clarification-blocked") {
         if (started.clarify) started.clarify.blocked = true;
         continue;
       }
       const action =
         record.action === "conditional-clarify" ? "clarify" : record.action;
+      if (action === "review" && escalation) {
+        reviewCheckpoints.push({
+          id: comment.id,
+          finding: currentFinding(result, pr.headRefOid),
+        });
+      }
       started[action] = {
         ...record,
         commentId: comment.id,
@@ -205,9 +236,9 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
         lastProgress = comment.created_at;
       continue;
     }
-    if (escalation && !intervention) {
+    if (escalation) {
       const decision = escalationVerdict(comment.body ?? "", escalation);
-      if (decision) intervention = { ...decision, id: comment.id };
+      if (decision) interventions.push({ ...decision, id: comment.id });
     }
     if (started.clarify) {
       const reply = (comment.body ?? "")
@@ -227,9 +258,7 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
     result[role]?.head === pr.headRefOid ? result[role] : undefined;
   const engineer = matching("review");
   const product = matching("acceptance");
-  const finding = [engineer, product].find(
-    ({ verdict } = {}) => verdict === "changes",
-  );
+  const finding = currentFinding(result, pr.headRefOid);
   const deferred = [engineer, product].find(
     (review) => review?.verdict === "defer",
   );
@@ -315,7 +344,9 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
   return {
     state,
     escalation,
-    intervention,
+    interventions,
+    reviewCheckpoints,
+    escalationBlock,
     finding,
     checkpoint: checkpointForRecovery(
       state,
@@ -432,40 +463,85 @@ function escalationSpec(number, finding, expectedIssue) {
     /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) +#([1-9][0-9]*)\b/i,
   )?.[1];
   if (!issue || (expectedIssue && issue !== expectedIssue)) return {};
-  const linked = JSON.parse(gh("issue", "view", issue, "--json", "body"));
+  let linked;
+  try {
+    linked = JSON.parse(gh("api", `repos/:owner/:repo/issues/${issue}`));
+  } catch (error) {
+    if (/\(HTTP 404\)\s*$/.test(error.stderr ?? "")) return { issue };
+    throw error;
+  }
+  if (linked.pull_request) return { issue };
   const spec = createHash("sha256")
-    .update(JSON.stringify([body, linked.body, finding.body]))
+    .update(JSON.stringify([body, linked.body ?? "", finding.body]))
     .digest("hex");
   return { issue, spec };
 }
 
-function escalationHandoff(timeline, state, intervention) {
-  const destination =
-    intervention?.verdict === "continue" ? "changes" : "review";
-  if (!intervention || intervention.verdict === "block") return false;
-  // Only the dispatcher handoff can supply direction. An explicit relabel
-  // later in the PR's lifecycle must not re-activate a completed intervention.
-  const labels = timeline.filter(
-    (event) => event.event === "labeled" && stages.has(event.label?.name),
-  );
-  const active = labels.at(-1)?.label.name;
-  if (active !== `agent:${state.stage}`) return false;
-  const inFlight = destination === "changes" ? "resolving" : "reviewing";
-  const offset = state.stage === inFlight ? -2 : -1;
-  const handoff = labels.at(offset);
-  const decision = timeline.findIndex(
-    ({ event, id }) => event === "commented" && id === intervention.id,
-  );
-  return (
-    handoff?.label.name === `agent:${destination}` &&
-    labels.at(offset - 1)?.label.name === "agent:escalating" &&
-    decision >= 0 &&
-    timeline.indexOf(handoff) > decision
+function commentPosition(timeline, id) {
+  return timeline.findIndex(
+    (entry) => entry.event === "commented" && entry.id === id,
   );
 }
 
+function isStageLabel({ event, label }) {
+  return event === "labeled" && stages.has(label?.name);
+}
+
+function escalationExit(timeline, escalation) {
+  const start = commentPosition(timeline, escalation.commentId);
+  if (start < 0) return;
+  return timeline
+    .slice(start + 1)
+    .find(
+      (entry) =>
+        isStageLabel(entry) &&
+        !["agent:escalate", "agent:escalating"].includes(entry.label.name),
+    );
+}
+
+function escalationHandoff(timeline, state, exit) {
+  if (!exit) return;
+  const destination = ["changes", "resolving"].includes(state.stage)
+    ? "changes"
+    : "review";
+  const labels = timeline.filter(isStageLabel);
+  const active = labels.at(-1)?.label.name;
+  if (active !== `agent:${state.stage}`) return;
+  const inFlight = destination === "changes" ? "resolving" : "reviewing";
+  const offset = state.stage === inFlight ? -2 : -1;
+  const handoff = labels.at(offset);
+  // Recover the label transition even if the decision has since been edited
+  // or deleted. Subsequent loops must not reactivate this handoff.
+  if (
+    handoff === exit &&
+    handoff.label.name === `agent:${destination}` &&
+    labels.at(offset - 1)?.label.name === "agent:escalating"
+  )
+    return handoff;
+}
+
+function pendingEscalationBlock(number, recovery, evidence) {
+  const { state, escalationBlock: block } = recovery;
+  if (!block) return "";
+  // Keep the source label until notification succeeds so the ordinary
+  // wake and tick queues can discover an interrupted transition.
+  const blocked = state.stage === "blocked";
+  const hasSource = blocked
+    ? state.extraLabels.split(",").includes(`agent:${block.stage}`)
+    : state.stage === block.stage && state.head === block.head;
+  if (!hasSource) return "";
+  const timeline = prTimeline(number, evidence);
+  const start = commentPosition(timeline, block.commentId);
+  if (start < 0) return "";
+  const stagesSince = timeline.slice(start + 1).filter(isStageLabel);
+  const pending = blocked
+    ? stagesSince.length === 1 && stagesSince[0].label.name === "agent:blocked"
+    : stagesSince.length === 0;
+  return pending ? block.reason : "";
+}
+
 function escalationState(number, recovery, actor, comments, evidence) {
-  const { state, escalation, intervention, finding } = recovery;
+  const { state, escalation, interventions, reviewCheckpoints } = recovery;
   const field = {
     escalationId: escalation?.commentId ?? "",
     escalationStatus: "",
@@ -474,62 +550,70 @@ function escalationState(number, recovery, actor, comments, evidence) {
     escalationFinding: escalation?.finding ?? "",
     escalationHandoff: false,
     escalationReason: "",
+    escalationBlockReason: pendingEscalationBlock(number, recovery, evidence),
   };
-  if (!escalation) return field;
+  if (!escalation || field.escalationBlockReason) return field;
   const active = ["escalate", "escalating"].includes(state.stage);
-  if (active) {
-    const timeline = prTimeline(number, evidence);
-    const start = timeline.findIndex(
-      ({ event, id }) => event === "commented" && id === escalation.commentId,
-    );
-    if (
-      start >= 0 &&
-      timeline
-        .slice(start + 1)
-        .some(
-          ({ event, label }) =>
-            event === "labeled" &&
-            stages.has(label?.name) &&
-            !["agent:escalate", "agent:escalating"].includes(label.name),
-        )
-    ) {
-      field.escalationStatus = "spent";
-      return field;
-    }
+  if (
+    !active &&
+    !["changes", "resolving", "review", "reviewing"].includes(state.stage)
+  )
+    return field;
+  const timeline = prTimeline(number, evidence);
+  const exit = escalationExit(timeline, escalation);
+  if (active && exit) {
+    field.escalationStatus = "spent";
+    return field;
   }
-  const handoff =
-    ["changes", "resolving", "review", "reviewing"].includes(state.stage) &&
-    intervention &&
-    escalationHandoff(prTimeline(number, evidence), state, intervention);
+  const handoff = active ? undefined : escalationHandoff(timeline, state, exit);
   if (!active && !handoff) return field;
   field.escalationHandoff = Boolean(handoff);
   field.escalationStatus = "stale";
-  // Starting the post-refinement review replaces the old review checkpoint.
-  const checkFinding = active || state.stage !== "reviewing";
+  const handoffIndex = handoff ? timeline.indexOf(handoff) : -1;
+  // A checkpoint clears the live verdicts. Validate against the finding it
+  // actually superseded, even if a later retry posted another checkpoint.
+  const review =
+    handoff?.label.name === "agent:review"
+      ? reviewCheckpoints.find(
+          ({ id }) => commentPosition(timeline, id) > handoffIndex,
+        )
+      : undefined;
+  const finding = review ? review.finding : recovery.finding;
   if (
     state.head !== escalation.head ||
     state.base !== escalation.base ||
-    (checkFinding && String(finding?.id) !== escalation.finding)
+    String(finding?.id) !== escalation.finding
   )
     return field;
   const blocker = comments.find(({ id }) => String(id) === escalation.finding);
   const { issue, spec } = escalationSpec(number, blocker, escalation.issue);
+  if (issue && !spec) {
+    field.escalationStatus = "missing-issue";
+    return field;
+  }
   if (spec !== escalation.spec) return field;
   field.escalationStatus = "pending";
-  if (!intervention) return field;
-  if (intervention.verdict === "refine") {
-    const decisions = paginated(`repos/:owner/:repo/issues/${issue}/comments`);
-    const decision = decisions.find(
-      ({ id }) => String(id) === intervention.scope,
+  let scopeDecisions;
+  const intervention = interventions.find(({ id, verdict, scope }) => {
+    if (handoff) {
+      const position = commentPosition(timeline, id);
+      if (position < 0 || position >= handoffIndex) return false;
+    }
+    if (verdict !== "refine") return true;
+    scopeDecisions ??= paginated(`repos/:owner/:repo/issues/${issue}/comments`);
+    return scopeDecisions.some(
+      (decision) =>
+        String(decision.id) === scope &&
+        String(decision.user?.id) === actor &&
+        decision.body?.startsWith(
+          `**Product scope decision**\n**Escalation:** ${escalation.commentId}\n`,
+        ),
     );
-    if (
-      String(decision?.user?.id) !== actor ||
-      !decision.body?.startsWith(
-        `**Product scope decision**\n**Escalation:** ${escalation.commentId}\n`,
-      )
-    )
-      return field;
-  }
+  });
+  if (!intervention) return field;
+  const direction =
+    handoff && (handoff.label.name === "agent:changes" ? "continue" : "refine");
+  if (direction && intervention.verdict !== direction) return field;
   field.escalationStatus = intervention.verdict;
   field.escalationDecision = intervention.id;
   // Keep the shell's field separator and Telegram Markdown out of the notice.
@@ -625,6 +709,11 @@ function ciGreen(number, approvedHead) {
   );
 }
 
+function postCheckpoint(number, record) {
+  const encoded = JSON.stringify(record).replace(/-->/g, "--\\u003e");
+  gh("pr", "comment", number, "--body", `${prefix}${encoded} -->`);
+}
+
 function main([command, number, action, head, requests = "", role]) {
   if (!/^[1-9][0-9]*$/.test(number)) throw new Error("Invalid GitHub number");
   if (command === "check-actor") {
@@ -636,24 +725,32 @@ function main([command, number, action, head, requests = "", role]) {
     process.exitCode = ciGreen(number, action) ? 0 : 1;
     return;
   }
+  if (command === "block-escalation") {
+    const [revision, stage, reason] = [action, head, requests];
+    if (!sha.test(revision) || !escalationBlockStages.has(stage) || !reason)
+      throw new Error("Invalid escalation block checkpoint");
+    postCheckpoint(number, {
+      action: "escalation-block",
+      head: revision,
+      requests: [],
+      stage,
+      reason: reason.replace(/[|\r\n]/g, " "),
+    });
+    return;
+  }
   if (command === "record") {
     const ids = requests ? requests.split(",") : [];
     if (
       !actions.has(action) ||
       action === "escalate" ||
+      action === "escalation-block" ||
       !sha.test(head) ||
       !ids.every((id) => requestId.test(id)) ||
       (role !== undefined && !clarificationRoles.has(role))
     ) {
       throw new Error("Invalid dispatcher checkpoint");
     }
-    gh(
-      "pr",
-      "comment",
-      number,
-      "--body",
-      `${prefix}${JSON.stringify({ action, head, requests: ids, role })} -->`,
-    );
+    postCheckpoint(number, { action, head, requests: ids, role });
     return;
   }
   if (command !== "read" && command !== "begin-escalation")
@@ -693,7 +790,10 @@ function main([command, number, action, head, requests = "", role]) {
       number,
       comments.find(({ id }) => id === finding.id),
     );
-    if (!issue) return;
+    if (!spec) {
+      if (issue) console.log(issue);
+      return;
+    }
     const record = {
       action: "escalate",
       head: state.head,
@@ -703,13 +803,7 @@ function main([command, number, action, head, requests = "", role]) {
       spec,
       finding: String(finding.id),
     };
-    gh(
-      "pr",
-      "comment",
-      number,
-      "--body",
-      `${prefix}${JSON.stringify(record)} -->`,
-    );
+    postCheckpoint(number, record);
     return;
   }
   console.log(

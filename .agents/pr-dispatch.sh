@@ -13,7 +13,7 @@ read_pr() {
     PR_RECONCILE_HEAD PR_CLARIFY_ROLE PR_REQUESTS PR_CLARIFY_ENDED PR_ACTIVE_CLARIFICATION \
     PR_ACTIVE_CLARIFY_ROLE PR_CLARIFY_REPLIES PR_EXTRA_LABELS PR_CONDITIONAL_CLARIFY_HEAD \
     PR_ESCALATION_ID PR_ESCALATION_STATUS PR_ESCALATION_DECISION PR_ESCALATION_ISSUE \
-    PR_ESCALATION_FINDING PR_ESCALATION_HANDOFF PR_ESCALATION_REASON <<<"$state"
+    PR_ESCALATION_FINDING PR_ESCALATION_HANDOFF PR_ESCALATION_REASON PR_ESCALATION_BLOCK_REASON <<<"$state"
 }
 
 escalation_direction() {
@@ -32,11 +32,25 @@ block_escalation() {
   if [ -n "$PR_ESCALATION_ISSUE" ]; then
     links="$links · $url/issues/$PR_ESCALATION_ISSUE"
   fi
-  block pr "$pr" "$reason ($links)"
+  node "$SCRIPT_DIR/pr-state.mjs" block-escalation "$pr" "$PR_HEAD" "$PR_STAGE" "$reason ($links)"
+}
+
+finish_escalation_block() {
+  local pr="$1" reason="$PR_ESCALATION_BLOCK_REASON"
+  if [ "$PR_STAGE" != blocked ]; then
+    add_label pr "$pr" agent:blocked
+    read_pr "$pr"
+    [ "$PR_STAGE" = blocked ] && [ "$PR_ESCALATION_BLOCK_REASON" = "$reason" ] || return 0
+  fi
+  log "BLOCKED pr #$pr — $reason"
+  # A failed send leaves the source label in place for the next recovery tick.
+  if "$SCRIPT_DIR/notify.sh" "🚧 Spacory agents: pr #$pr blocked — $reason. Needs a human."; then
+    gh pr edit "$pr" --remove-label "$PR_EXTRA_LABELS" >/dev/null
+  fi
 }
 
 run_pr_escalation() {
-  local pr="$1" head="$PR_HEAD" attempt=1 rc=0 context
+  local pr="$1" head="$PR_HEAD" attempt=1 rc=0 context missing_issue
   if [ -z "$PR_ESCALATION_ID" ]; then
     if [ "$PR_STAGE" = escalating ]; then
       block_escalation "$pr" "Product escalation is missing its checkpoint"
@@ -52,16 +66,24 @@ run_pr_escalation() {
       move_pr "$pr" changes
       return
     fi
-    node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$head"
+    missing_issue="$(node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$head")"
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalate ] && [ "$PR_HEAD" = "$head" ] || return 0
     if [ -z "$PR_ESCALATION_ID" ]; then
-      block_escalation "$pr" "Product escalation needs a linked issue and current blocking verdict"
+      if [ -n "$missing_issue" ]; then
+        PR_ESCALATION_ISSUE="$missing_issue"
+        block_escalation "$pr" "Product escalation could not find linked issue #$missing_issue"
+      else
+        block_escalation "$pr" "Product escalation needs a linked issue and current blocking verdict"
+      fi
       return
     fi
   fi
   while :; do
     case "$PR_ESCALATION_STATUS" in
+      missing-issue)
+        block_escalation "$pr" "Product escalation could not find linked issue #$PR_ESCALATION_ISSUE"
+        return ;;
       stale)
         log "  PR #$pr escalation context changed; reviewing the live revision."
         move_pr "$pr" review
@@ -150,13 +172,17 @@ run_pr_verdict() {  # PR, review | acceptance
     live="$(pr_head_sha "$pr")"
     [ "$live" = "$head" ] || return 0
     rc=0
+    if [ "$handoff" = true ]; then
+      read_pr "$pr"
+      [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = reviewing ] &&
+        [ "$PR_HEAD" = "$head" ] || return 0
+      # Let the selector discard or block a stale handoff before any runner
+      # sees its direction or uses a verdict from the old context.
+      [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" = refine ] &&
+        [ "$PR_BASE" = "$base" ] || return 0
+      direction="$(escalation_direction)"
+    fi
     if [ "$mode" = review ]; then
-      if [ "$handoff" = true ]; then
-        read_pr "$pr"
-        [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = reviewing ] &&
-          [ "$PR_HEAD" = "$head" ] && [ "$PR_BASE" = "$base" ] || return 0
-        direction="$(escalation_direction)"
-      fi
       SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$PR_BASE" SPACORY_AGENT_PREVIOUS_HEAD="$previous" SPACORY_AGENT_RESUME_ID="$resume" \
         run_engineer review "$pr" "$context$direction" || rc=$?
     else
@@ -164,6 +190,10 @@ run_pr_verdict() {  # PR, review | acceptance
     fi
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] && [ "$PR_HEAD" = "$head" ] && [ "$PR_STAGE" = reviewing ] || return 0
+    if [ "$handoff" = true ] && { [ "$PR_ESCALATION_HANDOFF" != true ] ||
+      [ "$PR_ESCALATION_STATUS" != refine ] || [ "$PR_BASE" != "$base" ]; }; then
+      return 0
+    fi
     if [ "$mode" = review ]; then verdict="$PR_ENGINEER"; else verdict="$PR_PRODUCT"; fi
     [ "$verdict" = none ] || return 0
     if [ -n "$resume" ]; then
@@ -203,7 +233,7 @@ run_pr_push() {  # PR, resolve | reconcile
     [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "${mode%?}ing" ] || return 0
     [ "$PR_HEAD" = "$head" ] || break
     if [ "$mode" = resolve ] && [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" != continue ]; then
-      move_pr "$pr" review
+      discard_escalation_handoff "$pr"
       return
     fi
     context="Start from PR head $head. If the remote head has moved before checkout, stop and let the dispatcher re-evaluate it."
@@ -225,6 +255,14 @@ run_pr_push() {  # PR, resolve | reconcile
   done
   read_pr "$pr"
   if [ "$PR_STAGE" = "${mode%?}ing" ]; then move_pr "$pr" review; fi
+}
+
+discard_escalation_handoff() {
+  if [ "$PR_ESCALATION_STATUS" = missing-issue ]; then
+    block_escalation "$1" "Product escalation could not find linked issue #$PR_ESCALATION_ISSUE"
+  else
+    move_pr "$1" review
+  fi
 }
 
 run_pr_clarification() {
@@ -296,6 +334,10 @@ drive_pr() {
     transition=$((transition + 1))
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] || return 0
+    if [ -n "$PR_ESCALATION_BLOCK_REASON" ]; then
+      finish_escalation_block "$pr"
+      return 0
+    fi
     if [ "$PR_STAGE" != blocked ] && [ -n "$PR_EXTRA_LABELS" ]; then
       gh pr edit "$pr" --remove-label "$PR_EXTRA_LABELS" >/dev/null
     fi
@@ -334,8 +376,9 @@ drive_pr() {
         fi
         ;;
       changes|resolving)
-        if { [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" != continue ]; } ||
-          { [ "$PR_STAGE" = resolving ] && [ -n "$PR_RESOLVE_HEAD" ] && [ "$PR_RESOLVE_HEAD" != "$PR_HEAD" ]; } ||
+        if [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" != continue ]; then
+          discard_escalation_handoff "$pr"
+        elif { [ "$PR_STAGE" = resolving ] && [ -n "$PR_RESOLVE_HEAD" ] && [ "$PR_RESOLVE_HEAD" != "$PR_HEAD" ]; } ||
           { [ "$PR_STAGE" = changes ] && [ -n "$PR_CHANGE_HEAD" ] && [ "$PR_CHANGE_HEAD" != "$PR_HEAD" ] && [ "$PR_ENGINEER" = none ]; }; then
           move_pr "$pr" review
         else
@@ -356,7 +399,9 @@ drive_pr() {
         # any transition. The next iteration checks it again before running.
         live="$(pr_head_sha "$pr")"
         [ "$live" = "$PR_HEAD" ] || continue
-        if [ "$PR_ENGINEER" = changes ] || [ "$PR_PRODUCT" = changes ]; then
+        if [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" != refine ]; then
+          discard_escalation_handoff "$pr"
+        elif [ "$PR_ENGINEER" = changes ] || [ "$PR_PRODUCT" = changes ]; then
           move_pr "$pr" changes
         elif [ "$PR_ENGINEER" = defer ] || [ "$PR_PRODUCT" = defer ]; then
           checkpoint "$pr" conditional-clarify "$PR_HEAD" "$PR_REQUESTS" "$PR_CLARIFY_ROLE"

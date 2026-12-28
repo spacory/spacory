@@ -69,6 +69,10 @@ verdict, or spec sends the live context back through review. The checkpoint
 remains spent across retries, restarts, edits, and relabeling. A second cap
 exhaustion, an inconclusive escalation, or a request for a human decision sets
 `agent:blocked` and sends the maintainer the reason and artifact links.
+The dispatcher records the reason before blocking and keeps the source label
+until the notification succeeds, so a later tick can finish an interrupted
+transition. An interruption between delivery and label cleanup can repeat the
+notification.
 Maintainers can unblock and select the next pipeline stage as usual.
 
 ### Failed or interrupted work
