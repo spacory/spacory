@@ -47,13 +47,16 @@ that mode per run.
 
 ### Where the behaviour lives: canonical contracts
 
-The Product and Engineer role contracts and the three shared skills live under
-[`.agents/skills/`](skills/). Claude discovers their existing slash commands
-through relative directory symlinks in `.claude/skills/`. The headless Codex
-adapter validates the selected files and embeds their contents in its prompt.
+[`.agents/skills/`](skills/) holds one canonical `SKILL.md` per role and a
+`references/<mode>.md` file for each workflow. The role file defines identity,
+mode routing, and shared safeguards. Product's memory landing and issue-writing
+rules are shared references used by the modes that need them. The
+[`reviewer.md`](instructions/reviewer.md) contract applies to Engineer review.
+Both headless providers receive the selected local files from the same
+[`contracts.sh`](contracts.sh) mapping.
 
-The two `*-prompt.md` files retain role framing and invariants. Shared contracts
-are also available as standalone Claude skills:
+The `*-prompt.md` shims direct manual sessions to the role skills. The shared
+contracts are also available as standalone Claude skills.
 
 | Canonical contract | What it is |
 |---|---|
@@ -170,9 +173,11 @@ back for a fresh review round against the updated spec; because editing the issu
 resets the review-round budget, refining a spec this way never trips the loop's
 non-convergence cap. See [`../docs/AUTOMATION.md`](../docs/AUTOMATION.md).
 
-Each runner validates its input, runs from the repository root, and starts one
-headless session. The task retains the `/<role>-agent <mode> [number]` line.
-For Claude, the adapter passes `-p`, `--append-system-prompt-file`, and
+Each runner validates its input, runs from the repository root, and supplies
+an explicit role and mode to the shared launcher. The launcher prepends the
+validated Markdown to the task, which retains the
+`/<role>-agent <mode> [number]` line. For Claude, the adapter passes `-p`,
+`--append-system-prompt-file`, and
 `--permission-mode`, plus optional `--model` and `--effort`. It loads no configured
 MCP servers. For Codex, the adapter passes the role shim, validated canonical
 contracts, and task directly to `codex exec` with apps, plugins, and configured MCP servers disabled.
@@ -187,8 +192,10 @@ service environment, outside repository configuration.
 
 ### In an interactive Claude Code chat: invoke the skill
 
-Because each role is a skill, you can drive either agent from a normal chat session
-without the wrapper scripts — just invoke the skill and name the mode:
+Invoke the role and name the mode in a normal chat session. The relative
+directory symlinks in `.claude/skills/` expose the existing commands and their mode
+references, including in an isolated worktree. The role skill directs the agent
+to read the selected reference and its linked contracts before acting.
 
 ```
 /product-agent cycle
@@ -199,9 +206,8 @@ without the wrapper scripts — just invoke the skill and name the mode:
 /engineer-agent clarify 17
 ```
 
-The shared skills work standalone too — e.g. `/spacory-verify` to run the definition
-of done, or `/spacory-conventions` to load the repo's code conventions. This is the
-same behaviour the headless runs use, so the two never drift.
+Use `/spacory-verify` to run the definition of done or `/spacory-conventions` to
+load the repo's code conventions as standalone skills.
 
 ### Provider setup and configuration
 
@@ -333,26 +339,33 @@ or symlinks cause the whole preflight to fail before either prompt is installed.
 Use `--force` (optionally with `--copy`) to explicitly replace those destinations.
 Symlink targets are never overwritten, and directories are never replaced. A
 symlinked `prompts` directory is refused, even with `--force`. The interactive
-prompt files reference the same canonical Markdown contracts. Prompts installed
+prompt files direct Codex to read the selected mode and contracts from the same
+canonical role skill. Prompts installed
 with `--copy` before the skills moved still work after updating the checkout
 because `.agents/instructions/<name>.md` links to the canonical skill files.
 
-### Editing shared skills
+### Editing skills and adding modes
 
-Edit `.agents/skills/<name>/SKILL.md` directly. Both providers read these files,
-so skill edits take effect on the next launch without a generation step. The
-Claude-only `/ship` skill lives in `.claude/skills/ship/`. Run
+Edit common role rules in `.agents/skills/<role>-agent/SKILL.md` and individual
+workflows in its `references/` directory. Add a mode by giving it a reference
+with its workflow, dependencies, and wrap-up template. Link it from the role's
+mode table, add it to the runner and [the contract mapping](contracts.sh), and
+extend the mode coverage in [the runner tests](tests/engine.test.mjs). Both
+providers pick up Markdown changes on the next launch.
+
+Headless selection resolves files relative to the launcher checkout, including
+when the runner operates in an isolated worktree. The mapping includes the
+selected reference, the role file, and the shared or ancillary contracts that
+mode needs. Unknown role/mode pairs and missing, blank, or unreadable contracts
+fail before either provider starts. Legacy callers can select a contract with
+an explicit `/product-agent <mode>` or `/engineer-agent <mode>` first line.
+`/product-agent` defaults to cycle, and `/engineer-agent <issue-number>`
+defaults to implement.
+The Product runner still accepts a free-text focus for its default cycle.
+
+The Claude-only `/ship` skill lives in `.claude/skills/ship/`. Run
 `npm run agents:sync` after editing `.agents/command-policy.json` to regenerate
 the provider command rules.
-
-Before headless Codex launch, the adapter resolves the role and mode against
-its own checkout and embeds the role contract and all three shared skills.
-Reviewer also loads [`reviewer.md`](instructions/reviewer.md) alongside the
-Engineer skill. The Claude headless runner invokes the role's native slash
-command and includes the review contract for Reviewer runs. Missing, empty, or
-unreadable Codex contracts fail before any CLI process starts. The legacy
-three-argument adapter API accepts an explicit `/product-agent <mode>` or
-`/engineer-agent <mode>` first line to select the Codex contract.
 
 ### Execution results and local verification
 
@@ -402,9 +415,8 @@ part of these checks.
 
 For manual Claude sessions, these files are thin **system-prompt shims**: supply
 the file contents as additional instructions, then give the run-specific input
-below. Headless Codex uses the validated contract-loading adapter described above.
-Each shim tells the agent to invoke its skill and run the mode the task names. **The task selects the
-mode**, so the task wording matters.
+below. Each shim directs the agent to the role skill and the task selects the
+mode.
 
 **Product Agent** — the task picks `cycle`, `acceptance`, `clarify`, or `triage`:
 

@@ -6,6 +6,7 @@
 # STATUS: success | configuration_error | authentication_error | execution_error.
 
 _SPACORY_ENGINE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$_SPACORY_ENGINE_DIR/contracts.sh"
 source "$_SPACORY_ENGINE_DIR/providers/claude.sh"
 source "$_SPACORY_ENGINE_DIR/providers/codex.sh"
 
@@ -22,10 +23,12 @@ configure_agent() {
   SPACORY_AGENT_ROLE="${1:-}"
   SPACORY_AGENT_MODE="${2:-}"
   local role mode prefix legacy_model=CLAUDE_MODEL
-  case "$SPACORY_AGENT_ROLE:$SPACORY_AGENT_MODE" in
-    product:cycle|product:acceptance|product:clarify|product:triage|engineer:implement|engineer:resolve|engineer:reconcile|engineer:clarify|reviewer:review|:) ;;
-    *) _spacory_reset_result; _spacory_config_error 'invalid agent role/mode'; return 1 ;;
-  esac
+  if [ -n "$SPACORY_AGENT_ROLE$SPACORY_AGENT_MODE" ] &&
+     ! _spacory_contract_files "$SPACORY_AGENT_ROLE" "$SPACORY_AGENT_MODE" >/dev/null; then
+    _spacory_reset_result
+    _spacory_config_error "invalid agent role/mode: $SPACORY_AGENT_ROLE:$SPACORY_AGENT_MODE"
+    return 1
+  fi
   role="$(printf '%s' "$SPACORY_AGENT_ROLE" | tr '[:lower:]' '[:upper:]')"
   mode="$(printf '%s' "$SPACORY_AGENT_MODE" | tr '[:lower:]' '[:upper:]')"
   prefix="SPACORY_${role}"
@@ -144,8 +147,10 @@ launch_agent() {
   local started="$SECONDS"
   local metadata stream_rc=0 rc result_dir='' worker='' launch_signal=''
   local saved_hup saved_int saved_term saved_signal signal_rc
-  if [ "$(spacory_engine)" = codex ]; then
-    _prepare_codex_contract "$1" || return
+  local _SPACORY_AGENT_CONTRACT=''
+  _spacory_prepare_contract "$1" || return
+  if [ -n "$_SPACORY_AGENT_CONTRACT" ]; then
+    set -- "$_SPACORY_AGENT_CONTRACT"$'\n\n'"$1" "$2" "$3"
   fi
   saved_hup="$(trap -p HUP)"
   saved_int="$(trap -p INT)"

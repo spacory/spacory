@@ -8,7 +8,8 @@ it covers what Spacory is, the commands, the definition of done, conventions, an
 the branch → PR → green-CI workflow.
 
 Edit the Product, Engineer, and shared skills in
-[`.agents/skills/<name>/SKILL.md`](.agents/skills/). Claude discovers them through
+[`.agents/skills/<name>/SKILL.md`](.agents/skills/) and the role workflows in
+their `references/<mode>.md` files. Claude discovers the skills through
 relative directory symlinks in [`.claude/skills/`](.claude/skills/), and Codex reads
 the same files. Reviewer also loads [its review contract](.agents/instructions/reviewer.md).
 Run `npm run agents:sync` only after command policy edits. The headless shell adapter

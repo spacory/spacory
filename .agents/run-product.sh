@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Run the Spacory **Product Agent** in a fresh, headless Claude session in ONE of
+# Run the Spacory **Product Agent** in a fresh, headless session in ONE of
 # its modes. The Product Agent is one role (product) in several capacities —
 # the full contract lives in the `product-agent` skill
 # (.agents/skills/product-agent/SKILL.md); product-agent-prompt.md is a thin
@@ -164,10 +164,8 @@ case "$MODE" in
     ;;
 esac
 
-# Lead the prompt with the slash-command form so Claude Code deterministically
-# expands the product-agent skill (the documented user-invoked path) instead of
-# relying on the model to invoke it from the appended shim. $MODE is the skill's
-# mode word (cycle|acceptance|clarify|triage); cycle takes no number.
+# Keep the familiar slash-command spelling in the task. The engine loads the
+# contract from the explicit role/mode before handing the task to either CLI.
 SLASH="/product-agent $MODE"
 [ -n "${NUM:-}" ] && SLASH="$SLASH $NUM"
 TASK="$SLASH
