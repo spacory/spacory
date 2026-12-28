@@ -271,6 +271,15 @@ function mock() {
     }
     if (verb === "comment" && number === "34") {
       const body = arg("--body");
+      if (
+        state.commentBeforeRefinementRetry &&
+        body.startsWith('<!-- spacory-dispatch {"action":"review"') &&
+        body.includes('"escalationDigest"') &&
+        state.comments.some(({ body }) => body.includes('"escalationDigest"'))
+      ) {
+        add(state.commentBeforeRefinementRetry);
+        delete state.commentBeforeRefinementRetry;
+      }
       add(body);
       if (
         state.commentOnRefinementCheckpoint &&
@@ -687,6 +696,34 @@ for (const [when, trigger] of [
   });
 }
 
+test("a replacement blocker before the refinement retry checkpoint invalidates the direction", (t) => {
+  const f = fixture(
+    t,
+    {
+      commentBeforeRefinementRetry: `**Engineer review**\n**Head:** ${sha("a")}\n**Verdict:** changes requested — new regression`,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate", verdict: "refine", scope: true },
+        { mode: "review", noVerdict: true, exit: 2 },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1, retries: 1 },
+  );
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "review",
+    "review",
+    "acceptance",
+  ]);
+  assert.match(state.calls[2].context, /Product escalation direction/);
+  assert.doesNotMatch(state.calls[3].context, /Product escalation direction/);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+});
+
 for (const [change, entry] of [
   ["base", { base: "f" }],
   ["issue body", { spec: "Updated criteria" }],
@@ -885,6 +922,79 @@ test("a base advance invalidates a pending Product block before the label is app
   );
 });
 
+test("a spec edit invalidates a pending inconclusive escalation block", (t) => {
+  const f = fixture(
+    t,
+    {
+      interruptBlockCheckpoint: true,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate", noVerdict: true },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  assert.equal(f.run("tick").status, 1);
+  const interrupted = f.get();
+  assert.deepEqual(interrupted.labels, ["agent:escalating"]);
+  assert.match(
+    interrupted.comments.at(-1).body,
+    /did not publish an actionable verdict/,
+  );
+  f.set({ ...interrupted, issueBody: "Updated criteria" });
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "review",
+    "acceptance",
+  ]);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+  assert.ok(
+    state.notifications.every((message) => !message.includes("blocked")),
+  );
+});
+
+test("recovery resumes escalation when the linked issue becomes available before blocking", (t) => {
+  const f = fixture(
+    t,
+    {
+      interruptBlockCheckpoint: true,
+      issueLookupError: 404,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate", verdict: "refine", scope: true },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  assert.equal(f.run("tick").status, 1);
+  const interrupted = f.get();
+  assert.deepEqual(interrupted.labels, ["agent:escalate"]);
+  assert.match(
+    interrupted.comments.at(-1).body,
+    /could not find linked issue #12/,
+  );
+  delete interrupted.issueLookupError;
+  f.set(interrupted);
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "review",
+    "acceptance",
+  ]);
+  assert.equal(escalationTickets(state).length, 1);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+  assert.ok(
+    state.notifications.every((message) => !message.includes("blocked")),
+  );
+});
+
 test("a confirmed missing linked issue blocks escalation and identifies the broken reference", (t) => {
   const f = fixture(
     t,
@@ -1028,6 +1138,48 @@ test("the refreshed loop blocks at the cap and human label or spec changes never
   assert.deepEqual(calls(reopened), [...calls(state), "review"]);
   assert.deepEqual(reopened.labels, ["agent:blocked"]);
   assert.equal(escalationTickets(reopened).length, 1);
+});
+
+test("a review-budget reset invalidates a pending cap block", (t) => {
+  const f = fixture(
+    t,
+    {
+      interruptBlockCheckpoint: true,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate" },
+        { mode: "resolve", push: "b" },
+        exhaustedReview,
+        { mode: "resolve", push: "c" },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  assert.equal(f.run("tick").status, 1);
+  const interrupted = f.get();
+  assert.deepEqual(interrupted.labels, ["agent:changes"]);
+  assert.match(interrupted.comments.at(-1).body, /hit SPACORY_MAX_ROUNDS/);
+  f.set({
+    ...interrupted,
+    issueEdited: interrupted.comments.at(-1).created_at,
+  });
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "resolve",
+    "review",
+    "resolve",
+    "review",
+    "acceptance",
+  ]);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+  assert.equal(escalationTickets(state).length, 1);
+  assert.ok(
+    state.notifications.every((message) => !message.includes("blocked")),
+  );
 });
 
 for (const [change, entry] of [

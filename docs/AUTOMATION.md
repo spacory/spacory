@@ -67,12 +67,16 @@ The shared dispatcher lock serializes wakes and scheduled recovery. Recovery
 reuses the checkpoint and any valid verdict. A changed revision, blocking
 verdict, or spec sends the live context back through review. Refinement review
 also checks that the Product direction and the linked scope comment still match
-the content recorded when the review started. The checkpoint
-remains spent across retries, restarts, edits, and relabeling. A second cap
+the content recorded when the review started. A replacement blocking verdict
+invalidates that direction even if it arrives just before a retry checkpoint.
+The escalation checkpoint remains spent across retries, restarts, edits, and
+relabeling. A second cap
 exhaustion, an inconclusive escalation, or a request for a human decision sets
 `agent:blocked` and sends the maintainer the reason and artifact links.
-The dispatcher records the reason before blocking and revalidates the evidence
-before applying a pending Product block. It keeps the source label until the
+The dispatcher records the reason before blocking and revalidates the live
+revision, linked issue, blocking finding, and Product verdict before applying a
+pending block. A block caused by the round cap also requires the live review
+budget to be exhausted. The dispatcher keeps the source label until the
 notification succeeds, so a later tick can finish an interrupted transition.
 An interruption between delivery and label cleanup can repeat the notification.
 Maintainers can unblock and select the next pipeline stage as usual.

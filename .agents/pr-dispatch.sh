@@ -7,14 +7,14 @@ pr_head_sha() {
 
 read_pr() {
   local state
-  state="$(node "$SCRIPT_DIR/pr-state.mjs" read "$1")" || return
+  state="$(node "$SCRIPT_DIR/pr-state.mjs" read "$@")" || return
   IFS='|' read -r PR_STAGE PR_HEAD PR_BASE PR_ELIGIBLE PR_ENGINEER PR_PRODUCT \
     PR_ENGINEER_ID PR_PREVIOUS_HEAD PR_PREVIOUS_ID PR_CHANGE_HEAD PR_RESOLVE_HEAD \
     PR_RECONCILE_HEAD PR_CLARIFY_ROLE PR_REQUESTS PR_CLARIFY_ENDED PR_ACTIVE_CLARIFICATION \
     PR_ACTIVE_CLARIFY_ROLE PR_CLARIFY_REPLIES PR_EXTRA_LABELS PR_CONDITIONAL_CLARIFY_HEAD \
     PR_ESCALATION_ID PR_ESCALATION_STATUS PR_ESCALATION_DECISION PR_ESCALATION_ISSUE \
     PR_ESCALATION_FINDING PR_ESCALATION_HANDOFF PR_ESCALATION_REASON PR_ESCALATION_DIGEST \
-    PR_ESCALATION_BLOCK_REASON <<<"$state"
+    PR_ESCALATION_BLOCK_DIGEST PR_ESCALATION_BLOCK_REASON PR_ESCALATION_BLOCK_AT_CAP <<<"$state"
 }
 
 escalation_direction() {
@@ -34,7 +34,7 @@ block_escalation() {
     links="$links · $url/issues/$PR_ESCALATION_ISSUE"
   fi
   node "$SCRIPT_DIR/pr-state.mjs" block-escalation "$pr" "$PR_HEAD" "$PR_STAGE" "$reason ($links)" \
-    "$PR_BASE" "$PR_ESCALATION_DIGEST"
+    "$PR_BASE" "$PR_ESCALATION_BLOCK_DIGEST" "${3:-}"
 }
 
 finish_escalation_block() {
@@ -52,7 +52,7 @@ finish_escalation_block() {
 }
 
 run_pr_escalation() {
-  local pr="$1" head="$PR_HEAD" attempt=1 rc=0 context missing_issue
+  local pr="$1" attempt=1 rc=0 context
   if [ -z "$PR_ESCALATION_ID" ]; then
     if [ "$PR_STAGE" = escalating ]; then
       block_escalation "$pr" "Product escalation is missing its checkpoint"
@@ -68,18 +68,14 @@ run_pr_escalation() {
       move_pr "$pr" changes
       return
     fi
-    missing_issue="$(node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$head")"
-    read_pr "$pr"
-    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalate ] && [ "$PR_HEAD" = "$head" ] || return 0
-    if [ -z "$PR_ESCALATION_ID" ]; then
-      if [ -n "$missing_issue" ]; then
-        PR_ESCALATION_ISSUE="$missing_issue"
-        block_escalation "$pr" "Product escalation could not find linked issue #$missing_issue"
-      else
-        block_escalation "$pr" "Product escalation needs a linked issue and current blocking verdict"
-      fi
-      return
+    if [ "$PR_ESCALATION_STATUS" = missing-issue ]; then
+      block_escalation "$pr" "Product escalation could not find linked issue #$PR_ESCALATION_ISSUE" cap
+    elif [ -z "$PR_ESCALATION_ISSUE" ]; then
+      block_escalation "$pr" "Product escalation needs a linked issue and current blocking verdict" cap
+    else
+      node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$PR_HEAD"
     fi
+    return
   fi
   while :; do
     case "$PR_ESCALATION_STATUS" in
@@ -171,6 +167,15 @@ run_pr_verdict() {  # PR, review | acceptance
   fi
   while :; do
     if [ "$mode" = review ] && [ "$handoff" = true ]; then
+      if [ "$PR_STAGE" = reviewing ]; then
+        read_pr "$pr"
+        [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = reviewing ] &&
+          [ "$PR_HEAD" = "$head" ] && [ "$PR_BASE" = "$base" ] &&
+          [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" = refine ] &&
+          [ "$PR_ESCALATION_DIGEST" = "$digest" ] &&
+          [ "$PR_ENGINEER" = none ] || return 0
+        case "$PR_PRODUCT" in changes|defer) return 0 ;; esac
+      fi
       checkpoint "$pr" review "$head" "" "" "$digest"
     else
       checkpoint "$pr" "$mode" "$head"
@@ -229,10 +234,10 @@ run_pr_push() {  # PR, resolve | reconcile
   if [ "$mode" = resolve ]; then
     rounds="$(review_rounds "$pr")"
     if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
-      read_pr "$pr"
+      read_pr "$pr" block
       [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "$stage" ] && [ "$PR_HEAD" = "$head" ] || return 0
       if [ -n "$PR_ESCALATION_ID" ]; then
-        block_escalation "$pr" "hit SPACORY_MAX_ROUNDS ($MAX_ROUNDS) after using the automatic Product escalation"
+        block_escalation "$pr" "hit SPACORY_MAX_ROUNDS ($MAX_ROUNDS) after using the automatic Product escalation" cap
       else
         move_pr "$pr" escalate
       fi
@@ -347,7 +352,9 @@ drive_pr() {
     transition=$((transition + 1))
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] || return 0
-    if [ -n "$PR_ESCALATION_BLOCK_REASON" ]; then
+    if [ -n "$PR_ESCALATION_BLOCK_REASON" ] &&
+      { [ "$PR_STAGE" = blocked ] || [ "$PR_ESCALATION_BLOCK_AT_CAP" != true ] ||
+        [ "$(review_rounds "$pr")" -ge "$MAX_ROUNDS" ]; }; then
       finish_escalation_block "$pr"
       return 0
     fi
