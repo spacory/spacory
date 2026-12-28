@@ -9,9 +9,10 @@ is your spec for this run. You make the minimal changes that address them.
 
 When the dispatcher supplies a Product escalation comment, read it with the
 blocking verdict and the linked issue. Apply its direction to the pinned
-revision and verify the outstanding requirements. A Product direction can help
-target a common cause across findings. All remaining blocking defects and
-acceptance commitments still need to be satisfied.
+revision and verify the outstanding requirements. Use the existing clarification
+workflow for scope decisions and deferrals. All remaining blockers and acceptance
+commitments still apply. The verified push goes through fresh Engineer review
+and Product acceptance.
 
 ### Step 1 — Read the comments and the change
 

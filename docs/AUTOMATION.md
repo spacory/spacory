@@ -23,7 +23,7 @@ and verifies its head before launching the model.
 | Engineer requests code changes | Resolve addresses the findings. A verified push returns the PR to Engineer. |
 | Engineer approves the current head | Product walks the user workflow against the issue. It can cite Engineer's evidence for findings already covered. |
 | Product requests code changes | Resolve pushes a fix. Engineer reviews that revision before Product runs again. |
-| Changes are still required at the review-round cap | The dispatcher queues Product escalation once per PR. Product can send a concrete direction to Resolve, refine scope and return to Review, or request a human decision. |
+| Changes are still required at the review-round cap | The dispatcher queues Product escalation once per PR. Product can send a concrete fix to Resolve or request a maintainer decision. |
 | A reviewer makes approval conditional on a non-code edit | Clarify handles the PR title or body, the linked issue, or both. The PR then needs fresh verdicts even if its head is unchanged. |
 | Both verdicts approve the current head | The PR is marked `agent:accepted`. The merge gate checks branch freshness and, for opt-in automerge, CI. |
 
@@ -52,38 +52,37 @@ requires ordinary Engineer review, Product acceptance, and the same merge gates.
 
 ### Product escalation
 
-The dispatcher applies `agent:escalate` (queued), then `agent:escalating`
-(running). Both appear in `.agents/dispatch.sh status`. On upgrade, run
-`.agents/dispatch.sh setup` to install both labels before running the updated
-dispatcher. A hidden PR checkpoint
-charges the single automatic escalation before Product runs. It records the
-linked issue and spec, the base and head, and the blocking verdict. Product
-reads the pinned diff and the review, resolve, and acceptance history. Its PR
-comment binds to the checkpoint and records the rationale, outstanding
-requirements, and next action. Scope refinements also require a decision comment
-on the linked issue. Optional deferrals are traceable to a follow-up issue.
+The dispatcher uses `agent:escalate` for queued work and `agent:escalating`
+for work in progress. Both appear in `.agents/dispatch.sh status`. Run
+`.agents/dispatch.sh setup` to install the labels when upgrading.
 
-The shared dispatcher lock serializes wakes and scheduled recovery. Recovery
-reuses the checkpoint and any valid verdict. A changed revision, blocking
-verdict, or spec sends the live context back through review. Refinement review
-also checks that the Product direction and the linked scope comment still match
-the content recorded when the review started. A replacement blocking verdict
-invalidates that direction even if it arrives just before a retry checkpoint.
-The escalation checkpoint remains spent across retries, restarts, edits, and
-relabeling. A second cap
-exhaustion, an inconclusive escalation, or a request for a human decision sets
-`agent:blocked` and sends the maintainer the reason and artifact links.
-The dispatcher records the reason before blocking and revalidates the live
-revision, linked issue, blocking finding, and Product verdict before applying a
-pending block. A block caused by the round cap also requires the live review
-budget to be exhausted. The first escalation checkpoint uses the same evidence
-as the cap decision. When the budget is temporarily unavailable, the dispatcher
-defers that PR and continues the scheduled scan. A clarification request that
-overlaps the dispatcher's cap block takes priority, including after a restart.
-The dispatcher keeps the source label until the
-notification succeeds, so a later tick can finish an interrupted transition.
-An interruption between delivery and label cleanup can repeat the notification.
-Maintainers can unblock and select the next pipeline stage as usual.
+A hidden PR reservation records the pinned head and base, linked issue and
+spec, current blocking verdict, and exhausted review budget. The dispatcher
+checks that evidence and the live stage again before recording the launch
+authorization. A superseded reservation leaves the single escalation available
+at a later eligible cap. Launch authorization consumes it across restarts,
+relabels, and review-budget resets.
+
+Product reads the pinned diff, outstanding findings, and review loop history. A
+checkpoint-bound `continue` verdict sends a concrete fix and verification steps
+to ordinary Engineer Resolve with a fresh review budget. Resolve rechecks the
+live context and Product verdict before taking direction. A `needs maintainer`
+verdict sends scope decisions and deferrals through the existing clarification
+workflow. The normal verification, review, acceptance, and merge gates apply.
+
+Recovery can reuse a valid published verdict or retry a known failed invocation
+within the same attempt. An uncertain launch, an inconclusive verdict, a missing
+linked issue, or a second exhausted loop requires maintainer action. Transient
+lookups defer the affected PR while the scan continues.
+
+The dispatcher records the blocked reason before adding `agent:blocked` and
+rechecks the evidence before applying a pending block. It records notice delivery
+so a later tick can complete recovery even if the source label is gone. An
+interruption between delivery and its checkpoint can repeat the notice. A
+clarification visible before blocking can take priority. If it overlaps the
+block or cleanup, both the block and the queued clarification are preserved.
+The notice links the PR and available evidence. To resume the clarification,
+remove `agent:blocked` and keep `agent:clarify`.
 
 ### Failed or interrupted work
 

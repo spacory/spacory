@@ -32,7 +32,7 @@ required file is missing, empty, or unreadable, report the error and stop.
 | [cycle](references/cycle.md) | "Run a product cycle for this repo" | `project-memory.md`, repo, existing issues | new/refined GitHub Issues; updated `project-memory.md` |
 | [acceptance](references/acceptance.md) | "Acceptance-test pull request #N" | the PR diff + the linked issue's acceptance criteria | an acceptance **comment** on the PR — **no code changes** |
 | [clarify](references/clarify.md) | "Answer the product questions on issue / pull request #N" | the open question comments + `project-memory.md` | a reply **comment** answering the **product/scope** questions; surgical issue / `project-memory.md` edits if the answer changes the spec — **no code changes** |
-| [escalate](references/escalate.md) | "Intervene on PR #N after the review-round cap" | the linked issue, pinned PR diff and review loop history | a checkpoint-bound direction, scope decision, or request for a human decision |
+| [escalate](references/escalate.md) | "Intervene on PR #N after the review-round cap" | the linked issue, pinned PR diff and review loop history | a checkpoint-bound fix direction or request for a maintainer decision |
 | [triage](references/triage.md) | "Triage GitHub issue #N" | the human-submitted idea issue + `project-memory.md` | one **verdict comment**; on accept, the issue rewritten into a full spec; on reject, a rationale comment + the issue **closed** — **no code changes** |
 
 All are the **same role** — product — in a different capacity. The acceptance

@@ -1,7 +1,7 @@
 # Mode: escalate an exhausted PR review loop
 
-The dispatcher supplies a PR number, an escalation checkpoint comment ID, the
-linked issue, the current blocking verdict comment ID, and the pinned head and
+The dispatcher authorizes the run and supplies a PR number, the reservation
+comment ID, the linked issue, the current blocking verdict comment ID, and the pinned head and
 base. Use [the shared conventions](../../spacory-conventions/SKILL.md) when
 evaluating findings against the issue and the established review gates.
 
@@ -14,35 +14,28 @@ valid incremental discovery, ambiguous or expanded scope, and implementation
 regressions. Name the common cause when there is one. Give Engineer a concrete
 next action and state the outstanding requirements and how to verify them.
 
-Choose one outcome:
+Choose one outcome.
 
-- `continue` sends the concrete fix direction to Engineer Resolve.
-- `refine` sends clarified acceptance scope to fresh Engineer Review. Record
-  the clarification in a comment on the linked issue. Start that comment with
-  `**Product scope decision**`, followed on the next line by
-  `**Escalation:** <checkpoint comment ID>`. Link the PR, explain the decision,
-  and preserve the original acceptance commitments. If deferring an optional,
-  non-blocking concern, link its follow-up issue and explain why it can wait.
-  Include the issue **comment ID** as `Scope decision` in the PR verdict.
-  Reuse the issue decision from this checkpoint if a previous attempt left it.
-- `block` names the decision a maintainer needs to make. Use it if the evidence
-  is inconclusive, a change to an existing acceptance commitment is needed, or
-  you cannot give a safe, actionable direction.
+- `continue` gives Engineer Resolve a concrete fix and verification steps under
+  the existing acceptance criteria.
+- `needs maintainer` names the decision required for a scope change, deferral,
+  or inconclusive result. Use the existing maintainer or clarification workflow
+  for any subsequent scope decision.
 
 Correctness, safety, legitimate blocking findings, acceptance commitments, and
 ordinary Engineer review still apply. Leave code, the PR branch, issue body,
 project memory, and pipeline labels to their existing owners. Escalation carries
 no approval or merge decision.
 
-Before posting to the issue or PR, check that the PR still has
+Before posting to the PR, check that the PR still has
 `agent:escalating` and the supplied head and base, and that the issue and
 blocking verdict still match what you assessed. If they changed, let the
 dispatcher re-evaluate. If a valid verdict for this checkpoint already exists,
 leave it in place.
 
 Post one PR comment with this format. Keep each field on its own line. Use the
-exact verdict token and the supplied checkpoint ID and SHAs. Include
-`Direction` for `continue` and `refine`, and `Scope decision` only for `refine`.
+exact verdict token and the supplied checkpoint ID and SHAs. Use `Direction`
+for the fix and verification steps or the decision the maintainer needs to make.
 
 ```markdown
 🪐 **Product escalation**
@@ -52,9 +45,8 @@ exact verdict token and the supplied checkpoint ID and SHAs. Include
 **Base:** <reviewed base SHA>
 **Rationale:** <cause and evidence>
 **Outstanding requirements:** <remaining blockers, acceptance criteria, or human decision>
-**Direction:** <concrete next action and how to verify it>
-**Scope decision:** <linked issue comment ID>
-**Verdict:** <continue | refine | block>
+**Direction:** <fix and verification steps, or maintainer decision required>
+**Verdict:** <continue | needs maintainer>
 ```
 
 In the dispatched workflow, the dispatcher sends the maintainer notification

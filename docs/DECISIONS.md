@@ -55,11 +55,13 @@ Engineer reviews first and Product starts after Engineer approves the current
 head. Exact SHAs keep an approval from following a later push. Product can reuse
 Engineer evidence and focus its own pass on the issue's user workflow.
 
-Product escalation gets one durable checkpoint per PR. A review budget can
-reset after a new attempt or a scope edit, so the escalation budget is charged
-by its own checkpoint. Its verdict refers to the pinned head, base, and blocking
-finding. The linked issue discussion records Product's scope refinements and
-optional deferrals while the issue body remains the acceptance contract.
+The review budget can reset after a new attempt or a scope edit. A separate
+Product reservation records the evidence for the cap and can be superseded
+before launch. A durable launch authorization spends the single automatic
+escalation. Its verdict can direct ordinary Resolve under the existing
+acceptance criteria. Scope changes and deferrals use the maintainer and
+clarification workflow. The dispatcher leaves a blocked PR paused until a
+maintainer removes the label, including when a clarification overlaps the block.
 
 ## Image export visibility keeps annotation positions fixed
 

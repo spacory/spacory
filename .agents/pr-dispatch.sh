@@ -14,8 +14,9 @@ read_pr() {
     PR_ACTIVE_CLARIFY_ROLE PR_CLARIFY_REPLIES PR_EXTRA_LABELS PR_CONDITIONAL_CLARIFY_HEAD \
     PR_ESCALATION_ID PR_ESCALATION_STATUS PR_ESCALATION_DECISION PR_ESCALATION_ISSUE \
     PR_ESCALATION_FINDING PR_ESCALATION_HANDOFF PR_ESCALATION_REASON PR_ESCALATION_DIGEST \
+    PR_ESCALATION_SPENT PR_ESCALATION_ATTEMPT PR_ESCALATION_BUDGET \
     PR_ESCALATION_BLOCK_DIGEST PR_ESCALATION_BLOCK_REASON PR_ESCALATION_BLOCK_AT_CAP \
-    PR_ESCALATION_BLOCK_SUPERSEDED <<<"$state"
+    PR_ESCALATION_BLOCK_ID PR_ESCALATION_BLOCK_OVERLAP PR_ESCALATION_BLOCK_SOURCE PR_ESCALATION_BLOCK_NOTIFY <<<"$state"
 }
 
 escalation_direction() {
@@ -30,6 +31,8 @@ block_escalation() {
   local links="$url/pull/$pr"
   if [ -n "$PR_ESCALATION_DECISION" ]; then
     links="$links#issuecomment-$PR_ESCALATION_DECISION"
+  elif [ -n "$PR_ESCALATION_ID" ]; then
+    links="$links#issuecomment-$PR_ESCALATION_ID"
   fi
   if [ -n "$PR_ESCALATION_ISSUE" ]; then
     links="$links · $url/issues/$PR_ESCALATION_ISSUE"
@@ -39,20 +42,32 @@ block_escalation() {
 }
 
 finish_escalation_block() {
-  local pr="$1" reason="$PR_ESCALATION_BLOCK_REASON"
+  local pr="$1" id="$PR_ESCALATION_BLOCK_ID" reason
   if [ "$PR_STAGE" != blocked ]; then
     add_label pr "$pr" agent:blocked
     read_pr "$pr"
-    [ "$PR_STAGE" = blocked ] && [ "$PR_ESCALATION_BLOCK_REASON" = "$reason" ] || return 0
+    [ "$PR_STAGE" = blocked ] && [ "$PR_ESCALATION_BLOCK_ID" = "$id" ] || return 0
   fi
-  if [ "$PR_ESCALATION_BLOCK_SUPERSEDED" = true ]; then
-    gh pr edit "$pr" --remove-label agent:blocked >/dev/null
-    return
+  if [ "$PR_ESCALATION_BLOCK_NOTIFY" = true ]; then
+    reason="$PR_ESCALATION_BLOCK_REASON"
+    if [ "$PR_ESCALATION_BLOCK_OVERLAP" = true ]; then
+      reason="$reason. A clarification is queued. To resume it, remove agent:blocked and keep agent:clarify."
+    else
+      reason="$reason. Resolve the cause, then remove agent:blocked and apply the intended pipeline label."
+    fi
+    log "BLOCKED pr #$pr — $reason"
+    "$SCRIPT_DIR/notify.sh" "🚧 Spacory agents: pr #$pr blocked — $reason" || return 0
+    node "$SCRIPT_DIR/pr-state.mjs" escalation-notified "$pr" "$PR_HEAD" "$id" "$PR_ESCALATION_BLOCK_OVERLAP"
+    read_pr "$pr"
+    [ "$PR_STAGE" = blocked ] && [ "$PR_ESCALATION_BLOCK_ID" = "$id" ] || return 0
+    if [ "$PR_ESCALATION_BLOCK_NOTIFY" = true ]; then
+      # A clarification arrived while the first notice was being delivered.
+      finish_escalation_block "$pr"
+      return
+    fi
   fi
-  log "BLOCKED pr #$pr — $reason"
-  # A failed send leaves the source label in place for the next recovery tick.
-  if "$SCRIPT_DIR/notify.sh" "🚧 Spacory agents: pr #$pr blocked — $reason. Needs a human."; then
-    gh pr edit "$pr" --remove-label "$PR_EXTRA_LABELS" >/dev/null
+  if [ -n "$PR_ESCALATION_BLOCK_SOURCE" ]; then
+    gh pr edit "$pr" --remove-label "$PR_ESCALATION_BLOCK_SOURCE" >/dev/null
   fi
 }
 
@@ -61,16 +76,37 @@ has_blocking_verdict() {
 }
 
 run_pr_escalation() {
-  local pr="$1" rounds="$2" attempt=1 rc=0 context evidence="$PR_ESCALATION_BLOCK_DIGEST"
-  local head="$PR_HEAD" base="$PR_BASE"
-  if [ -z "$PR_ESCALATION_ID" ]; then
-    if [ "$PR_STAGE" = escalating ]; then
-      block_escalation "$pr" "Product escalation is missing its checkpoint"
-      return
+  local pr="$1" budget="" rounds attempt rc=0 outcome=finished context
+  local head="$PR_HEAD" base="$PR_BASE" evidence="$PR_ESCALATION_BLOCK_DIGEST"
+  local stage="$PR_STAGE" ticket="$PR_ESCALATION_ID"
+  case "$PR_ESCALATION_STATUS" in
+    stale) move_pr "$pr" review; return ;;
+    spent) block_escalation "$pr" "the automatic Product escalation has already been used"; return ;;
+    uncertain)
+      block_escalation "$pr" "Product launch could not be confirmed; check checkpoint #$ticket and decide how to proceed"
+      return ;;
+    inconclusive) block_escalation "$pr" "Product escalation did not publish an actionable verdict"; return ;;
+    "needs maintainer")
+      block_escalation "$pr" "Product escalation requires a human decision — $PR_ESCALATION_REASON"
+      return ;;
+    continue) move_pr "$pr" changes; return ;;
+  esac
+
+  if [ "$stage" = escalate ] && [ "$PR_ESCALATION_STATUS" = reserved ]; then
+    move_pr "$pr" escalating
+    return
+  fi
+  if [ -z "$ticket" ] || [ "$PR_ESCALATION_STATUS" = reserved ]; then
+    if ! has_blocking_verdict; then move_pr "$pr" review; return; fi
+    if ! budget="$(review_rounds "$pr" evidence)"; then
+      deferred=1
+      return 0
     fi
+    rounds="${budget%%,*}"
     read_pr "$pr"
-    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalate ] && [ -z "$PR_ESCALATION_ID" ] &&
+    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "$stage" ] &&
       [ "$PR_HEAD" = "$head" ] && [ "$PR_BASE" = "$base" ] &&
+      [ "$PR_ESCALATION_STATUS" != unavailable ] &&
       [ "$PR_ESCALATION_BLOCK_DIGEST" = "$evidence" ] || return 0
     if [ "$rounds" -lt "$MAX_ROUNDS" ]; then
       move_pr "$pr" changes
@@ -78,56 +114,37 @@ run_pr_escalation() {
     fi
     if [ "$PR_ESCALATION_STATUS" = missing-issue ]; then
       block_escalation "$pr" "Product escalation could not find linked issue #$PR_ESCALATION_ISSUE" cap
-    elif [ -z "$PR_ESCALATION_ISSUE" ]; then
-      block_escalation "$pr" "Product escalation needs a linked issue and current blocking verdict" cap
-    else
-      node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$head" "$base" "$evidence"
-    fi
-    return
-  fi
-  while :; do
-    case "$PR_ESCALATION_STATUS" in
-      missing-issue)
-        block_escalation "$pr" "Product escalation could not find linked issue #$PR_ESCALATION_ISSUE"
-        return ;;
-      stale)
-        log "  PR #$pr escalation context changed; reviewing the live revision."
-        move_pr "$pr" review
-        return ;;
-      spent)
-        block_escalation "$pr" "the automatic Product escalation has already been used"
-        return ;;
-      block)
-        block_escalation "$pr" "Product escalation requires a human decision — $PR_ESCALATION_REASON"
-        return ;;
-    esac
-
-    if [ "$PR_STAGE" = escalate ]; then
-      move_pr "$pr" escalating
-      read_pr "$pr"
-      [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalating ] || return 0
-      continue
-    fi
-    case "$PR_ESCALATION_STATUS" in
-      continue) move_pr "$pr" changes; return ;;
-      refine) move_pr "$pr" review; return ;;
-    esac
-    context="Escalation checkpoint: $PR_ESCALATION_ID. Linked issue: #$PR_ESCALATION_ISSUE. Current blocking verdict: PR comment $PR_ESCALATION_FINDING. Inspect review, resolve and acceptance history and outstanding inline findings. Publish the escalation verdict for head $PR_HEAD and base $PR_BASE."
-    rc=0
-    SPACORY_AGENT_HEAD="$PR_HEAD" SPACORY_AGENT_BASE="$PR_BASE" run_product escalate "$pr" "$context" || rc=$?
-    read_pr "$pr"
-    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalating ] || return 0
-    [ "$PR_ESCALATION_STATUS" = pending ] || continue
-    if [ "$rc" -eq 0 ] || [ "$attempt" -gt "$AGENT_RETRIES" ]; then
-      block_escalation "$pr" "Product escalation did not publish an actionable verdict (exit $rc)"
       return
     fi
-    attempt=$((attempt + 1))
-    log "  Product escalation #$pr failed without a verdict; retrying the same checkpoint (attempt $attempt)."
+    if [ -z "$ticket" ]; then
+      if [ "$stage" != escalate ] || [ -z "$PR_ESCALATION_ISSUE" ]; then
+        block_escalation "$pr" "Product escalation needs a linked issue and current blocking verdict" cap
+      else
+        node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$head" "$base" "$evidence" "$budget"
+      fi
+      return
+    fi
+    if [ "$budget" != "$PR_ESCALATION_BUDGET" ]; then
+      move_pr "$pr" review
+      return
+    fi
+  fi
+
+  if [ "$PR_ESCALATION_STATUS" = missing-issue ]; then
+    block_escalation "$pr" "Product escalation could not find linked issue #$PR_ESCALATION_ISSUE"
+    return
+  fi
+  if [ "$stage" = escalate ]; then move_pr "$pr" escalating; return; fi
+  attempt="$(node "$SCRIPT_DIR/pr-state.mjs" launch-escalation "$pr" "$head" "$base" "$evidence" "$budget")"
+  [ -n "$attempt" ] || return 0
+  context="Escalation checkpoint: $ticket. Linked issue: #$PR_ESCALATION_ISSUE. Current blocking verdict: PR comment $PR_ESCALATION_FINDING. Inspect review, resolve and acceptance history and outstanding inline findings. Publish the escalation verdict for head $head and base $base."
+  SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$base" run_product escalate "$pr" "$context" || rc=$?
+  if [ "$rc" -ne 0 ] && [ "$attempt" -le "$AGENT_RETRIES" ]; then outcome=retry; fi
+  node "$SCRIPT_DIR/pr-state.mjs" escalation-result "$pr" "$head" "$ticket" "$attempt" "$outcome"
+  if [ "$outcome" = retry ]; then
+    log "  Product escalation #$pr exited $rc; recovery will check for its verdict before retrying."
     sleep "$AGENT_RETRY_BACKOFF_SECS"
-    read_pr "$pr"
-    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalating ] || return 0
-  done
+  fi
 }
 
 checkpoint() {
@@ -155,9 +172,8 @@ reviewer_session() {
 }
 
 run_pr_verdict() {  # PR, review | acceptance
-  local pr="$1" mode="$2" head="$PR_HEAD" base="$PR_BASE" handoff="$PR_ESCALATION_HANDOFF"
-  local digest="$PR_ESCALATION_DIGEST"
-  local attempt=1 rc=0 verdict='none' live resume='' previous='' direction=''
+  local pr="$1" mode="$2" head="$PR_HEAD"
+  local attempt=1 rc=0 verdict='none' live resume='' previous=''
   local context="Review the pinned head $head against base $PR_BASE. Inspect $PR_BASE...$head. If the pinned commit is unavailable, stop without posting a verdict. Include exactly '**Head:** $head' in the verdict comment."
   if [ "$mode" = acceptance ]; then
     context="$context Engineer's approval and evidence for this revision are in comment $PR_ENGINEER_ID (gh api repos/:owner/:repo/issues/comments/$PR_ENGINEER_ID). Walk the user workflow and reference that evidence where applicable."
@@ -174,52 +190,19 @@ run_pr_verdict() {  # PR, review | acceptance
     node "$SCRIPT_DIR/usage.mjs" track-eligible "$pr" || true
   fi
   while :; do
-    if [ "$mode" = review ] && [ "$handoff" = true ]; then
-      if [ "$PR_STAGE" = reviewing ]; then
-        read_pr "$pr"
-        [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = reviewing ] &&
-          [ "$PR_HEAD" = "$head" ] && [ "$PR_BASE" = "$base" ] &&
-          [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" = refine ] &&
-          [ "$PR_ESCALATION_DIGEST" = "$digest" ] &&
-          [ "$PR_ENGINEER" = none ] || return 0
-        case "$PR_PRODUCT" in changes|defer) return 0 ;; esac
-      fi
-      checkpoint "$pr" review "$head" "" "" "$digest"
-    else
-      checkpoint "$pr" "$mode" "$head"
-    fi
+    checkpoint "$pr" "$mode" "$head"
     move_pr "$pr" reviewing
     live="$(pr_head_sha "$pr")"
     [ "$live" = "$head" ] || return 0
     rc=0
-    if [ "$handoff" = true ]; then
-      read_pr "$pr"
-      [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = reviewing ] &&
-        [ "$PR_HEAD" = "$head" ] || return 0
-      # Let the selector discard or block a stale handoff before any runner
-      # sees its direction or uses a verdict from the old context.
-      [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" = refine ] &&
-        [ "$PR_BASE" = "$base" ] && [ "$PR_ESCALATION_DIGEST" = "$digest" ] || return 0
-      # A blocker posted after the checkpoint can supersede Product's direction.
-      if [ "$PR_ENGINEER" = changes ] || [ "$PR_PRODUCT" = changes ]; then
-        discard_escalation_handoff "$pr"
-        return
-      fi
-      direction="$(escalation_direction)"
-    fi
     if [ "$mode" = review ]; then
       SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$PR_BASE" SPACORY_AGENT_PREVIOUS_HEAD="$previous" SPACORY_AGENT_RESUME_ID="$resume" \
-        run_engineer review "$pr" "$context$direction" || rc=$?
+        run_engineer review "$pr" "$context" || rc=$?
     else
       SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$PR_BASE" run_product acceptance "$pr" "$context" || rc=$?
     fi
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] && [ "$PR_HEAD" = "$head" ] && [ "$PR_STAGE" = reviewing ] || return 0
-    if [ "$handoff" = true ] && { [ "$PR_ESCALATION_HANDOFF" != true ] ||
-      [ "$PR_ESCALATION_STATUS" != refine ] || [ "$PR_BASE" != "$base" ] ||
-      [ "$PR_ESCALATION_DIGEST" != "$digest" ]; }; then
-      return 0
-    fi
     if [ "$mode" = review ]; then verdict="$PR_ENGINEER"; else verdict="$PR_PRODUCT"; fi
     [ "$verdict" = none ] || return 0
     if [ -n "$resume" ]; then
@@ -239,13 +222,19 @@ run_pr_verdict() {  # PR, review | acceptance
 
 run_pr_push() {  # PR, resolve | reconcile, rounds (for resolve)
   local pr="$1" mode="$2" rounds="${3:-}" head="$PR_HEAD" stage="$PR_STAGE" attempt=1 rc=0 context
+  local direction_digest=''
   if [ "$mode" = resolve ]; then
+    if [ "$PR_ESCALATION_HANDOFF" = true ]; then direction_digest="$PR_ESCALATION_DIGEST"; fi
     if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
       read_pr "$pr" block
+      if [ "$PR_ESCALATION_STATUS" = unavailable ]; then
+        deferred=1
+        return 0
+      fi
       [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "$stage" ] && [ "$PR_HEAD" = "$head" ] || return 0
       if ! has_blocking_verdict; then
         move_pr "$pr" review
-      elif [ -n "$PR_ESCALATION_ID" ]; then
+      elif [ "$PR_ESCALATION_SPENT" = true ]; then
         block_escalation "$pr" "hit SPACORY_MAX_ROUNDS ($MAX_ROUNDS) after using the automatic Product escalation" cap
       else
         move_pr "$pr" escalate
@@ -253,13 +242,15 @@ run_pr_push() {  # PR, resolve | reconcile, rounds (for resolve)
       return 0
     fi
   fi
-  checkpoint "$pr" "$mode" "$head"
+  checkpoint "$pr" "$mode" "$head" "" "" "$direction_digest"
   move_pr "$pr" "${mode%?}ing"
   while :; do
     read_pr "$pr"
-    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "${mode%?}ing" ] || return 0
+    [ "$PR_ELIGIBLE" = true ] && [ "$PR_ESCALATION_STATUS" != unavailable ] &&
+      [ "$PR_STAGE" = "${mode%?}ing" ] || return 0
     [ "$PR_HEAD" = "$head" ] || break
-    if [ "$mode" = resolve ] && [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" != continue ]; then
+    if [ -n "$direction_digest" ] && { [ "$PR_ESCALATION_HANDOFF" != true ] ||
+      [ "$PR_ESCALATION_STATUS" != continue ] || [ "$PR_ESCALATION_DIGEST" != "$direction_digest" ]; }; then
       discard_escalation_handoff "$pr"
       return
     fi
@@ -270,7 +261,8 @@ run_pr_push() {  # PR, resolve | reconcile, rounds (for resolve)
     rc=0
     SPACORY_AGENT_HEAD="$head" run_engineer "$mode" "$pr" "$context" || rc=$?
     read_pr "$pr"
-    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "${mode%?}ing" ] || return 0
+    [ "$PR_ELIGIBLE" = true ] && [ "$PR_ESCALATION_STATUS" != unavailable ] &&
+      [ "$PR_STAGE" = "${mode%?}ing" ] || return 0
     [ "$PR_HEAD" = "$head" ] || break
     if [ "$rc" -eq 0 ] || [ "$attempt" -gt "$AGENT_RETRIES" ]; then
       block pr "$pr" "$mode did not push a new revision (exit $rc)"
@@ -356,11 +348,11 @@ intake_pr() {
 # Drain one PR while eligible; each completed action re-enters this selector.
 # Late events carry only the PR number. Progress depends on current GitHub state.
 drive_pr() {
-  local pr="$1" intake="${2:-0}" linked_issue="${3:-}" transition=0 announce=0 live rounds evidence
+  local pr="$1" intake="${2:-0}" linked_issue="${3:-}" transition=0 announce=0 deferred=0 live rounds evidence
   while [ "$transition" -lt 50 ]; do
     transition=$((transition + 1))
     read_pr "$pr"
-    [ "$PR_ELIGIBLE" = true ] || return 0
+    [ "$PR_ELIGIBLE" = true ] && [ "$PR_ESCALATION_STATUS" != unavailable ] || return 0
     if [ -n "$PR_ESCALATION_BLOCK_REASON" ]; then
       if [ "$PR_STAGE" != blocked ] && [ "$PR_ESCALATION_BLOCK_AT_CAP" = true ]; then
         evidence="$PR_ESCALATION_BLOCK_DIGEST"
@@ -368,7 +360,7 @@ drive_pr() {
         # Reselect the pending checkpoint after reading the budget, which may
         # race with a maintainer request or evidence edit.
         read_pr "$pr"
-        [ "$PR_ELIGIBLE" = true ] || return 0
+        [ "$PR_ELIGIBLE" = true ] && [ "$PR_ESCALATION_STATUS" != unavailable ] || return 0
         if [ "$PR_STAGE" != blocked ] && { [ "$PR_ESCALATION_BLOCK_AT_CAP" != true ] ||
           [ "$PR_ESCALATION_BLOCK_DIGEST" != "$evidence" ] ||
           [ "$rounds" -lt "$MAX_ROUNDS" ] || ! has_blocking_verdict; }; then
@@ -378,7 +370,6 @@ drive_pr() {
       fi
       if [ -n "$PR_ESCALATION_BLOCK_REASON" ]; then
         finish_escalation_block "$pr"
-        [ "$PR_ESCALATION_BLOCK_SUPERSEDED" != true ] || continue
         return 0
       fi
     fi
@@ -403,16 +394,7 @@ drive_pr() {
       '') return 0 ;;
       blocked) return 0 ;;
       escalate|escalating)
-        rounds=''
-        if [ "$PR_STAGE" = escalate ] && [ -z "$PR_ESCALATION_ID" ]; then
-          # Charge a queued escalation only for a live blocker at the cap.
-          if ! has_blocking_verdict; then
-            move_pr "$pr" review
-            continue
-          fi
-          rounds="$(review_rounds "$pr")" || return 0
-        fi
-        run_pr_escalation "$pr" "$rounds"
+        run_pr_escalation "$pr"
         ;;
       clarify|clarifying)
         if [ -n "$PR_REQUESTS" ]; then
@@ -455,9 +437,7 @@ drive_pr() {
         # any transition. The next iteration checks it again before running.
         live="$(pr_head_sha "$pr")"
         [ "$live" = "$PR_HEAD" ] || continue
-        if [ "$PR_ESCALATION_HANDOFF" = true ] && [ "$PR_ESCALATION_STATUS" != refine ]; then
-          discard_escalation_handoff "$pr"
-        elif [ "$PR_ENGINEER" = changes ] || [ "$PR_PRODUCT" = changes ]; then
+        if [ "$PR_ENGINEER" = changes ] || [ "$PR_PRODUCT" = changes ]; then
           move_pr "$pr" changes
         elif [ "$PR_ENGINEER" = defer ] || [ "$PR_PRODUCT" = defer ]; then
           checkpoint "$pr" conditional-clarify "$PR_HEAD" "$PR_REQUESTS" "$PR_CLARIFY_ROLE"
@@ -487,6 +467,7 @@ drive_pr() {
         fi
         ;;
     esac
+    if [ "$deferred" -eq 1 ]; then return 0; fi
   done
   log "PR #$pr reached the dispatch handoff limit; recovery will re-evaluate it."
 }

@@ -102,11 +102,7 @@ function mock() {
         ]);
       } else if (verb.endsWith("/comments"))
         output([
-          verb.includes("/pulls/")
-            ? state.inlineComments
-            : verb.includes("/issues/12/")
-              ? state.issueComments
-              : state.comments,
+          verb.includes("/pulls/") ? state.inlineComments : state.comments,
         ]);
       else if (verb.includes("/compare/")) output(state.behind ?? 0);
       else if (verb === "graphql") {
@@ -218,12 +214,6 @@ function mock() {
           ).length,
         );
       } else if (fields.startsWith("state,")) {
-        if (state.interruptStateRead) {
-          delete state.interruptStateRead;
-          save();
-          process.exitCode = 1;
-          return;
-        }
         output({
           state: state.exists ? "OPEN" : "CLOSED",
           isDraft: state.draft ?? false,
@@ -253,12 +243,30 @@ function mock() {
             ? "issueLabels"
             : "laterIssueLabels";
       const blocking = kind === "pr" && arg("--add-label") === "agent:blocked";
-      if (blocking && state.clarifyOnBlockedLabel)
+      if (blocking && state.clarifyOnBlockedLabel) {
+        if (state.replaceSourceWithClarification)
+          state.labels = state.labels.filter(
+            (label) => label !== "agent:changes",
+          );
         requestClarification("clarifyOnBlockedLabel");
-      if (args.includes("--remove-label"))
-        state[key] = state[key].filter(
-          (label) => !arg("--remove-label").split(",").includes(label),
-        );
+      }
+      if (
+        kind === "pr" &&
+        arg("--remove-label") === "agent:changes" &&
+        state.labels.includes("agent:blocked") &&
+        state.clarifyOnBlockCleanup
+      )
+        requestClarification("clarifyOnBlockCleanup");
+      if (args.includes("--remove-label")) {
+        const removed = arg("--remove-label").split(",");
+        if (kind === "pr") {
+          for (const name of removed.filter((label) =>
+            state[key].includes(label),
+          ))
+            state.timeline.push({ event: "unlabeled", label: { name } });
+        }
+        state[key] = state[key].filter((label) => !removed.includes(label));
+      }
       if (
         args.includes("--add-label") &&
         !state[key].includes(arg("--add-label"))
@@ -305,7 +313,9 @@ function mock() {
           arg("--add-label") === "agent:changes" &&
           state.editContinueOnHandoff
         ) {
-          const decision = state.comments.at(-1);
+          const decision = state.comments.findLast(({ body }) =>
+            body.startsWith("**Product escalation**"),
+          );
           decision.body = decision.body.replace(
             "**Direction:**",
             "**Edited direction:**",
@@ -327,32 +337,39 @@ function mock() {
     if (verb === "comment" && number === "34") {
       const body = arg("--body");
       if (
-        state.commentBeforeRefinementRetry &&
-        body.startsWith('<!-- spacory-dispatch {"action":"review"') &&
-        body.includes('"escalationDigest"') &&
-        state.comments.some(({ body }) => body.includes('"escalationDigest"'))
+        state.interruptResult &&
+        body.startsWith('<!-- spacory-dispatch {"action":"escalation-result"')
       ) {
-        add(state.commentBeforeRefinementRetry);
-        delete state.commentBeforeRefinementRetry;
+        delete state.interruptResult;
+        save();
+        process.exitCode = 1;
+        return;
       }
       add(body);
       if (
-        state.commentOnRefinementCheckpoint &&
-        body.startsWith('<!-- spacory-dispatch {"action":"review"') &&
-        state.comments.some(({ body }) =>
-          body.startsWith("**Product escalation**"),
-        )
+        state.specEditDuringReservation &&
+        body.startsWith('<!-- spacory-dispatch {"action":"escalate"')
       ) {
-        add(state.commentOnRefinementCheckpoint);
-        delete state.commentOnRefinementCheckpoint;
+        state.issueBody = state.specEditDuringReservation;
+        state.issueEdited = state.comments.at(-1).created_at;
+        delete state.specEditDuringReservation;
       }
       if (
         (state.interruptCheckpoint &&
           body.startsWith('<!-- spacory-dispatch {"action":"escalate"')) ||
+        (state.interruptLaunch &&
+          body.startsWith(
+            '<!-- spacory-dispatch {"action":"escalation-launch"',
+          )) ||
+        (state.interruptResult &&
+          body.startsWith(
+            '<!-- spacory-dispatch {"action":"escalation-result"',
+          )) ||
         (state.interruptBlockCheckpoint &&
           body.startsWith('<!-- spacory-dispatch {"action":"escalation-block"'))
       ) {
         delete state.interruptCheckpoint;
+        delete state.interruptLaunch;
         delete state.interruptBlockCheckpoint;
         process.exitCode = 1;
       }
@@ -367,6 +384,8 @@ function mock() {
     return;
   }
   if (command === "notify") {
+    if (state.clarifyOnNotification)
+      requestClarification("clarifyOnNotification");
     state.notifications.push(args[0]);
     return save();
   }
@@ -391,17 +410,15 @@ function mock() {
   if (entry.push) state.head = entry.push.repeat(40);
   if (entry.base) state.base = entry.base.repeat(40);
   if (entry.spec) state.issueBody = entry.spec;
-  if (entry.direction) {
+  if (entry.editDirection) {
     const decision = state.comments.find(({ body }) =>
       body.startsWith("**Product escalation**"),
     );
     decision.body = decision.body.replace(
       "Verify the complete workflow.",
-      entry.direction,
+      "Verify a different workflow.",
     );
   }
-  if (entry.scopeEdit) state.issueComments[0].body += `\n${entry.scopeEdit}`;
-  if (entry.interruptStateRead) state.interruptStateRead = true;
   if (!entry.noVerdict && (mode === "review" || mode === "acceptance")) {
     const role = mode === "review" ? "Engineer review" : "Product acceptance";
     const verdict =
@@ -418,24 +435,14 @@ function mock() {
     if (entry.comment) add(entry.comment);
   }
   if (mode === "escalate") {
-    const ticket = state.comments.find(({ body }) =>
+    const ticket = state.comments.findLast(({ body }) =>
       body.startsWith('<!-- spacory-dispatch {"action":"escalate"'),
     );
-    if (entry.scope) {
-      state.issueComments.push({
-        id: 501,
-        user: { id: actor },
-        body: `**Product scope decision**\n**Escalation:** ${ticket.id}\nKeep the required behavior in scope.`,
-      });
-    }
     if (!entry.noVerdict) {
-      const decision = (scopeId) =>
-        `**Product escalation**\n**Escalation:** ${ticket.id}\n**Head:** ${current}\n**Base:** ${currentBase}\n**Rationale:** New findings share a cause.\n**Outstanding requirements:** Resolve the blocking regression.\n**Direction:** Verify the complete workflow.\n**Scope decision:** ${scopeId}\n**Verdict:** ${entry.verdict ?? "continue"}`;
-      if (entry.invalidScopeFirst) add(decision(999));
       add(
         entry.malformed
           ? "**Product escalation**\n**Verdict:** continue"
-          : decision(501),
+          : `**Product escalation**\n**Escalation:** ${ticket.id}\n**Head:** ${current}\n**Base:** ${currentBase}\n**Rationale:** New findings share a cause.\n**Outstanding requirements:** Resolve the blocking regression.\n**Direction:** Verify the complete workflow.\n**Verdict:** ${entry.verdict ?? "continue"}`,
       );
     }
     if (entry.label) {
@@ -508,7 +515,6 @@ function fixture(t, overrides = {}, options = {}) {
     issueLabels: [],
     laterIssueLabels: [],
     comments: [],
-    issueComments: [],
     prBody: "Closes #12",
     issueBody: "The complete workflow works.",
     inlineComments: [],
@@ -689,177 +695,11 @@ test("the first capped loop gets Product direction, Resolve, and both ordinary a
   );
   assert.match(
     state.calls[2].context,
-    new RegExp(`direction in PR comment ${ticket.id + 1}`),
+    new RegExp(`direction in PR comment ${ticket.id + 2}`),
   );
   assert.deepEqual(state.labels, ["agent:accepted"]);
   assert.deepEqual(state.merges, []);
 });
-
-test("a traceable scope refinement returns to full review and acceptance on the same head", (t) => {
-  const f = fixture(
-    t,
-    {
-      answers: [
-        exhaustedReview,
-        { mode: "escalate", verdict: "refine", scope: true },
-        { mode: "review" },
-        { mode: "acceptance" },
-      ],
-    },
-    { maxRounds: 1 },
-  );
-  const state = f.dispatch("tick");
-  assert.deepEqual(calls(state), [
-    "review",
-    "escalate",
-    "review",
-    "acceptance",
-  ]);
-  assert.equal(state.calls[2].head, sha("a"));
-  assert.match(
-    state.calls[2].context,
-    /Review the full PR.*Product escalation direction/,
-  );
-  assert.deepEqual(state.labels, ["agent:accepted"]);
-});
-
-for (const [when, trigger] of [
-  ["at refinement handoff", "commentOnEscalationHandoff"],
-  ["after the refinement review checkpoint", "commentOnRefinementCheckpoint"],
-]) {
-  test(`a replacement blocking verdict ${when} suppresses the old Review direction`, (t) => {
-    const f = fixture(
-      t,
-      {
-        [trigger]: `**Engineer review**\n**Head:** ${sha("a")}\n**Verdict:** changes requested — new regression`,
-        answers: [
-          exhaustedReview,
-          { mode: "escalate", verdict: "refine", scope: true },
-          { mode: "review" },
-          { mode: "acceptance" },
-        ],
-      },
-      { maxRounds: 1 },
-    );
-    const state = f.dispatch("wake", "pr", "34");
-    assert.deepEqual(calls(state), [
-      "review",
-      "escalate",
-      "review",
-      "acceptance",
-    ]);
-    assert.doesNotMatch(state.calls[2].context, /Product escalation direction/);
-    assert.deepEqual(state.labels, ["agent:accepted"]);
-  });
-}
-
-test("a replacement blocker before the refinement retry checkpoint invalidates the direction", (t) => {
-  const f = fixture(
-    t,
-    {
-      commentBeforeRefinementRetry: `**Engineer review**\n**Head:** ${sha("a")}\n**Verdict:** changes requested — new regression`,
-      answers: [
-        exhaustedReview,
-        { mode: "escalate", verdict: "refine", scope: true },
-        { mode: "review", noVerdict: true, exit: 2 },
-        { mode: "review" },
-        { mode: "acceptance" },
-      ],
-    },
-    { maxRounds: 1, retries: 1 },
-  );
-  const state = f.dispatch("tick");
-  assert.deepEqual(calls(state), [
-    "review",
-    "escalate",
-    "review",
-    "review",
-    "acceptance",
-  ]);
-  assert.match(state.calls[2].context, /Product escalation direction/);
-  assert.doesNotMatch(state.calls[3].context, /Product escalation direction/);
-  assert.deepEqual(state.labels, ["agent:accepted"]);
-});
-
-for (const [change, entry] of [
-  ["base", { base: "f" }],
-  ["issue body", { spec: "Updated criteria" }],
-  ["Product direction", { direction: "Verify the remaining workflow." }],
-  ["scope comment", { scopeEdit: "Keep one additional requirement in scope." }],
-]) {
-  test(`a changed ${change} invalidates the refinement review verdict before acceptance`, (t) => {
-    const f = fixture(
-      t,
-      {
-        answers: [
-          exhaustedReview,
-          { mode: "escalate", verdict: "refine", scope: true },
-          { mode: "review", ...entry },
-          { mode: "review" },
-          { mode: "acceptance" },
-        ],
-      },
-      { maxRounds: 1 },
-    );
-    const state = f.dispatch("tick");
-    assert.deepEqual(calls(state), [
-      "review",
-      "escalate",
-      "review",
-      "review",
-      "acceptance",
-    ]);
-    assert.match(state.calls[2].context, /Product escalation direction/);
-    assert.doesNotMatch(state.calls[3].context, /Product escalation direction/);
-    assert.deepEqual(state.labels, ["agent:accepted"]);
-  });
-}
-
-for (const change of ["base", "direction", "scope"]) {
-  test(`recovery revalidates a refinement approval after the ${change} changes`, (t) => {
-    const f = fixture(
-      t,
-      {
-        answers: [
-          exhaustedReview,
-          { mode: "escalate", verdict: "refine", scope: true },
-          { mode: "review", interruptStateRead: true },
-          { mode: "review" },
-          { mode: "acceptance" },
-        ],
-      },
-      { maxRounds: 1 },
-    );
-    assert.equal(f.run("tick").status, 1);
-    const interrupted = f.get();
-    assert.deepEqual(interrupted.labels, ["agent:reviewing"]);
-    assert.match(interrupted.comments.at(-1).body, /Verdict:\*\* approve/);
-    if (change === "base") interrupted.base = sha("f");
-    if (change === "direction") {
-      const decision = interrupted.comments.find(({ body }) =>
-        body.startsWith("**Product escalation**"),
-      );
-      decision.body = decision.body.replace(
-        "Verify the complete workflow.",
-        "Verify the remaining workflow.",
-      );
-    }
-    if (change === "scope")
-      interrupted.issueComments[0].body +=
-        "\nKeep one additional requirement in scope.";
-    f.set(interrupted);
-    const state = f.dispatch("tick");
-    assert.deepEqual(calls(state), [
-      "review",
-      "escalate",
-      "review",
-      "review",
-      "acceptance",
-    ]);
-    assert.doesNotMatch(state.calls[3].context, /Product escalation direction/);
-    assert.deepEqual(state.labels, ["agent:accepted"]);
-  });
-}
 
 test("recovery requires valid Product evidence before starting an interrupted Resolve handoff", (t) => {
   const f = fixture(
@@ -887,36 +727,26 @@ test("recovery requires valid Product evidence before starting an interrupted Re
   assert.deepEqual(state.labels, ["agent:accepted"]);
 });
 
-test("the first fully validated scope refinement wins over an invalid earlier reply", (t) => {
+test("Resolve cannot retry with Product direction edited during its first attempt", (t) => {
   const f = fixture(
     t,
     {
       answers: [
         exhaustedReview,
-        {
-          mode: "escalate",
-          verdict: "refine",
-          scope: true,
-          invalidScopeFirst: true,
-        },
-        { mode: "review" },
-        { mode: "acceptance" },
+        { mode: "escalate" },
+        { mode: "resolve", editDirection: true, exit: 2 },
       ],
     },
-    { maxRounds: 1 },
+    { maxRounds: 1, retries: 1 },
   );
-  const state = f.dispatch("tick");
-  const [ticket] = escalationTickets(state);
+  const state = f.dispatch("wake", "pr", "34");
   assert.deepEqual(calls(state), [
     "review",
     "escalate",
+    "resolve",
     "review",
     "acceptance",
   ]);
-  assert.match(
-    state.calls[2].context,
-    new RegExp(`direction in PR comment ${ticket.id + 2}`),
-  );
   assert.deepEqual(state.labels, ["agent:accepted"]);
 });
 
@@ -925,7 +755,10 @@ test("an interrupted block delivers its pending notification and clears the esca
     t,
     {
       interruptBlockedLabel: true,
-      answers: [exhaustedReview, { mode: "escalate", verdict: "block" }],
+      answers: [
+        exhaustedReview,
+        { mode: "escalate", verdict: "needs maintainer" },
+      ],
     },
     { maxRounds: 1 },
   );
@@ -954,7 +787,7 @@ test("a base advance invalidates a pending Product block before the label is app
       interruptBlockCheckpoint: true,
       answers: [
         exhaustedReview,
-        { mode: "escalate", verdict: "block" },
+        { mode: "escalate", verdict: "needs maintainer" },
         { mode: "review" },
         { mode: "acceptance" },
       ],
@@ -1022,7 +855,8 @@ test("recovery resumes escalation when the linked issue becomes available before
       issueLookupError: 404,
       answers: [
         exhaustedReview,
-        { mode: "escalate", verdict: "refine", scope: true },
+        { mode: "escalate" },
+        { mode: "resolve", push: "b" },
         { mode: "review" },
         { mode: "acceptance" },
       ],
@@ -1042,6 +876,7 @@ test("recovery resumes escalation when the linked issue becomes available before
   assert.deepEqual(calls(state), [
     "review",
     "escalate",
+    "resolve",
     "review",
     "acceptance",
   ]);
@@ -1065,6 +900,83 @@ test("a spec edit before the first escalation checkpoint preserves the escalatio
   assert.deepEqual(calls(state), ["review", "resolve", "review", "acceptance"]);
   assert.deepEqual(state.labels, ["agent:accepted"]);
   assert.equal(escalationTickets(state).length, 0);
+});
+
+test("a spec edit during reservation leaves Product available at a later cap", (t) => {
+  const f = fixture(
+    t,
+    {
+      specEditDuringReservation: "Updated acceptance criteria.",
+      answers: [
+        exhaustedReview,
+        exhaustedReview,
+        { mode: "escalate" },
+        { mode: "resolve", push: "b" },
+        { mode: "review" },
+        { mode: "acceptance" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "review",
+    "escalate",
+    "resolve",
+    "review",
+    "acceptance",
+  ]);
+  const tickets = escalationTickets(state);
+  assert.equal(tickets.length, 2);
+  assert.match(
+    state.calls[2].context,
+    new RegExp(`Escalation checkpoint: ${tickets[1].id}.`),
+  );
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+});
+
+test("an interrupted launch authorization holds for a maintainer without running Product", (t) => {
+  const f = fixture(
+    t,
+    { interruptLaunch: true, answers: [exhaustedReview] },
+    { maxRounds: 1, retries: 1 },
+  );
+  assert.equal(f.run("tick").status, 1);
+  assert.deepEqual(f.get().labels, ["agent:escalating"]);
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), ["review"]);
+  assert.deepEqual(state.labels, ["agent:blocked"]);
+  assert.match(
+    state.notifications[0],
+    /Product launch could not be confirmed.*remove agent:blocked/,
+  );
+});
+
+test("a published verdict survives interruption before the handoff", (t) => {
+  const f = fixture(
+    t,
+    {
+      interruptResult: true,
+      answers: [
+        exhaustedReview,
+        { mode: "escalate" },
+        { mode: "resolve", push: "b" },
+      ],
+    },
+    { maxRounds: 1 },
+  );
+  assert.equal(f.run("tick").status, 1);
+  assert.match(f.get().comments.at(-1).body, /Product escalation/);
+  const state = f.dispatch("tick");
+  assert.deepEqual(calls(state), [
+    "review",
+    "escalate",
+    "resolve",
+    "review",
+    "acceptance",
+  ]);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
 });
 
 for (const [reference, issue] of [
@@ -1091,18 +1003,25 @@ for (const [reference, issue] of [
 test("a transient issue lookup failure leaves escalation queued for retry", (t) => {
   const f = fixture(
     t,
-    { issueLookupError: 500, answers: [exhaustedReview] },
+    {
+      issueLookupError: 500,
+      laterIssueLabels: ["agent:triage"],
+      answers: [exhaustedReview, { mode: "triage" }],
+    },
     { maxRounds: 1 },
   );
-  assert.equal(f.run("tick").status, 1);
-  assert.deepEqual(f.get().labels, ["agent:escalate"]);
-  assert.deepEqual(f.get().notifications, []);
+  const state = f.dispatch("tick");
+  assert.deepEqual(state.labels, ["agent:escalate"]);
+  assert.deepEqual(state.laterIssueLabels, []);
+  assert.deepEqual(calls(state), ["review", "triage"]);
+  assert.equal(state.notifications.length, 1);
+  assert.match(state.notifications[0], /idea #13 groomed/);
 });
 
 for (const [outcome, entry, reason] of [
   [
     "a human decision",
-    { verdict: "block" },
+    { verdict: "needs maintainer" },
     /requires a human decision.*#issuecomment-/,
   ],
   [
@@ -1113,10 +1032,10 @@ for (const [outcome, entry, reason] of [
   [
     "a failed run",
     { noVerdict: true, exit: 2 },
-    /did not publish an actionable verdict \(exit 2\)/,
+    /did not publish an actionable verdict/,
   ],
   [
-    "unrecorded scope refinement",
+    "a retired refinement verdict",
     { verdict: "refine" },
     /did not publish an actionable verdict/,
   ],
@@ -1278,15 +1197,68 @@ test("a pending cap block requires a current finding, stage, and review budget",
     },
   );
 
+  const clarification = "Please confirm the scope.\n/agent clarify engineer";
+  const paused = (state) => {
+    assert.deepEqual(calls(state), calls(interrupted));
+    assert.deepEqual([...state.labels].sort(), [
+      "agent:blocked",
+      "agent:clarify",
+    ]);
+    assert.match(
+      state.notifications.at(-1),
+      /clarification is queued.*remove agent:blocked and keep agent:clarify/,
+    );
+    assert.deepEqual(f.dispatch("tick").notifications, state.notifications);
+  };
+
   await t.test(
-    "a clarification requested during the block label write takes priority",
+    "an explicit same-account block preserves the clarification",
+    () => {
+      const state = structuredClone(interrupted);
+      const id = state.comments.at(-1).id + 1;
+      const created_at = state.comments.at(-1).created_at;
+      state.comments.push({
+        id,
+        body: clarification,
+        user: { id: 42 },
+        author_association: "OWNER",
+        created_at,
+      });
+      state.timeline.push({ event: "commented", id, created_at });
+      for (const name of ["agent:clarify", "agent:blocked"]) {
+        state.labels.push(name);
+        state.timeline.push({
+          event: "labeled",
+          label: { name },
+          actor: { id: 42 },
+          created_at,
+        });
+      }
+      f.set(state);
+      paused(f.dispatch("tick"));
+    },
+  );
+
+  await t.test(
+    "a restart reports a label overlap after the original stage is removed",
     () => {
       f.set({
         ...interrupted,
-        clarifyOnBlockedLabel:
-          "Please confirm the scope.\n/agent clarify engineer",
+        clarifyOnBlockedLabel: clarification,
+        replaceSourceWithClarification: true,
+        interruptBlockedLabel: true,
       });
-      completed(f.dispatch("wake", "pr", "34"), [
+      assert.equal(f.run("wake", "pr", "34").status, 1);
+      paused(f.dispatch("tick"));
+      const resumed = f.get();
+      resumed.labels = ["agent:clarify"];
+      resumed.timeline.push({
+        event: "unlabeled",
+        label: { name: "agent:blocked" },
+      });
+      f.set(resumed);
+      assert.deepEqual(calls(f.dispatch("tick")), [
+        ...calls(interrupted),
         "clarify",
         "review",
         "acceptance",
@@ -1294,24 +1266,16 @@ test("a pending cap block requires a current finding, stage, and review budget",
     },
   );
 
-  await t.test(
-    "a restart recovers a clarification that overlapped the block label write",
-    () => {
-      f.set({
-        ...interrupted,
-        clarifyOnBlockedLabel:
-          "Please confirm the scope.\n/agent clarify engineer",
-        interruptBlockedLabel: true,
-      });
-      assert.equal(f.run("wake", "pr", "34").status, 1);
-      assert.deepEqual(f.get().labels, [
-        "agent:changes",
-        "agent:clarify",
-        "agent:blocked",
-      ]);
-      completed(f.dispatch("tick"), ["clarify", "review", "acceptance"]);
-    },
-  );
+  for (const trigger of ["clarifyOnNotification", "clarifyOnBlockCleanup"]) {
+    await t.test(
+      `a clarification arriving at ${trigger} stays queued and is reported`,
+      () => {
+        f.set({ ...interrupted, [trigger]: clarification });
+        f.dispatch("tick");
+        paused(f.dispatch("tick"));
+      },
+    );
+  }
 
   await t.test(
     "an unavailable edit timestamp defers the PR and leaves the scheduled scan running",

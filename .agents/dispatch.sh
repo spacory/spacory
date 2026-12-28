@@ -222,14 +222,19 @@ budget_reset_time() {  # $1=pr
 # reopen from accepted/blocked, a clarify, a reconcile, a rebase-relabel) OR a spec
 # edit resets the clock. The cap trips on genuine agent-vs-agent stalling, not on evolving
 # requirements or on a converged PR being reopened for one more change.
-review_rounds() {  # $1=pr
-  local since
+review_rounds() {  # $1=pr, $2=evidence to also return the reset time
+  local since rounds
   if ! since="$(budget_reset_time "$1")"; then
     log "  PR #$1 review budget is unavailable; retrying on the next wake." >&2
     return 1
   fi
-  gh pr view "$1" --json comments \
-    --jq "[.comments[] | select(.createdAt > \"$since\") | select(.body | test(\"Engineer review\"))] | length"
+  rounds="$(gh pr view "$1" --json comments \
+    --jq "[.comments[] | select(.createdAt > \"$since\") | select(.body | test(\"Engineer review\"))] | length")" || return 1
+  if [ "${2:-}" = evidence ]; then
+    printf '%s,%s\n' "$rounds" "$since"
+  else
+    printf '%s\n' "$rounds"
+  fi
 }
 
 # GitHub's mergeability verdict for a PR → MERGEABLE | CONFLICTING | UNKNOWN.
@@ -533,7 +538,7 @@ dispatch_once() {
   local n pr prs label seen=' '
   reclaim_orphaned_inflight
   prune_stale_worktrees
-  for label in conflict reconciling escalate escalating changes resolving clarify clarifying review reviewing accepted; do
+  for label in conflict reconciling escalate escalating changes resolving clarify clarifying review reviewing accepted blocked; do
     prs="$(list_prs "agent:$label")"
     for n in $prs; do
       case "$seen" in *" $n "*) continue ;; esac

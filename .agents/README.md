@@ -81,7 +81,7 @@ contracts are also available as standalone Claude skills.
 | `cycle` | repo | `project-memory.md` (first), repo selectively, existing issues | GitHub Issues; updates `project-memory.md`; Telegram |
 | `acceptance` | a PR # | the PR diff + the linked issue's acceptance criteria (may read memory, never writes it) | an acceptance **comment** on the PR |
 | `clarify` | an Issue/PR # | the open question comments + `project-memory.md` | a reply **comment** answering the **product** questions; surgical spec/memory edits only if the answer changes the spec |
-| `escalate` | a PR # and dispatcher checkpoint | the linked issue, pinned diff, and review loop history | a PR decision with direction for Resolve or Review, or a request for a maintainer decision |
+| `escalate` | a PR # and dispatcher checkpoint | the linked issue, pinned diff, and review loop history | a PR decision with a fix direction for Resolve or a request for a maintainer decision |
 | `triage` | an Issue # (a human-submitted idea) | the raw idea + `project-memory.md` | one `🪐 Product triage` **verdict comment**; on accept the issue rewritten into a full spec; on reject a rationale + the issue **closed** |
 
 ### Bring an idea to the Product Agent (intake)

@@ -14,7 +14,10 @@ const actions = new Set([
   "clarification-blocked",
   "clarified",
   "escalate",
+  "escalation-launch",
+  "escalation-result",
   "escalation-block",
+  "escalation-notified",
 ]);
 const escalationBlockStages = new Set([
   "escalate",
@@ -64,6 +67,14 @@ function recordFrom(body) {
       (record.role === undefined || clarificationRoles.has(record.role)) &&
       (record.escalationDigest === undefined ||
         sha256.test(record.escalationDigest)) &&
+      (!["escalation-launch", "escalation-result"].includes(record.action) ||
+        (numberId.test(record.ticket) &&
+          Number.isSafeInteger(record.attempt) &&
+          record.attempt > 0 &&
+          (record.action !== "escalation-result" ||
+            ["retry", "finished"].includes(record.outcome)))) &&
+      (record.action !== "escalation-notified" ||
+        (numberId.test(record.block) && typeof record.overlap === "boolean")) &&
       (record.action !== "escalation-block" ||
         (escalationBlockStages.has(record.stage) &&
           typeof record.reason === "string" &&
@@ -93,7 +104,6 @@ function escalationVerdict(body, checkpoint) {
     return matches.length === 1 ? matches[0].slice(prefix.length).trim() : "";
   };
   const verdict = field("Verdict");
-  const scope = field("Scope decision");
   if (
     field("Escalation") !== String(checkpoint.commentId) ||
     field("Head") !== checkpoint.head ||
@@ -101,11 +111,11 @@ function escalationVerdict(body, checkpoint) {
     !field("Rationale") ||
     !field("Outstanding requirements") ||
     (verdict === "continue" && !field("Direction")) ||
-    (verdict === "refine" && (!field("Direction") || !numberId.test(scope))) ||
-    !["continue", "refine", "block"].includes(verdict)
+    (verdict === "needs maintainer" && !field("Direction")) ||
+    !["continue", "needs maintainer"].includes(verdict)
   )
     return;
-  return { verdict, scope, rationale: field("Rationale") };
+  return { verdict, reason: field("Direction") };
 }
 
 function verdictFrom(body) {
@@ -186,20 +196,50 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
   let lastProgress = "";
   let lastChanges;
   let clarifyReplies = new Set();
-  let escalation;
+  let reservation;
+  let launch;
+  let launchResult;
   let escalationBlock;
-  const interventions = [];
-  const reviewCheckpoints = [];
+  let notices = new Set();
   for (const comment of comments) {
     if (String(comment.user?.id) !== actor) continue;
     const record = recordFrom(comment.body ?? "");
     if (record) {
       if (record.action === "escalate") {
-        escalation ??= { ...record, commentId: comment.id };
+        if (!launch) {
+          reservation = { ...record, commentId: comment.id };
+          // Earlier dispatcher versions spent the attempt at this checkpoint.
+          if (!record.budget) launch = { commentId: comment.id, attempt: 1 };
+        }
+        continue;
+      }
+      if (record.action === "escalation-launch") {
+        if (
+          record.ticket === String(reservation?.commentId) &&
+          (!launch ||
+            (launchResult === "retry" && record.attempt === launch.attempt + 1))
+        ) {
+          launch = { ...record, commentId: comment.id };
+          launchResult = undefined;
+        }
+        continue;
+      }
+      if (record.action === "escalation-result") {
+        if (
+          record.ticket === String(reservation?.commentId) &&
+          record.attempt === launch?.attempt
+        )
+          launchResult = record.outcome;
         continue;
       }
       if (record.action === "escalation-block") {
         escalationBlock = { ...record, commentId: comment.id };
+        notices = new Set();
+        continue;
+      }
+      if (record.action === "escalation-notified") {
+        if (record.block === String(escalationBlock?.commentId))
+          notices.add(record.overlap);
         continue;
       }
       if (record.action === "clarification-blocked") {
@@ -208,13 +248,6 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
       }
       const action =
         record.action === "conditional-clarify" ? "clarify" : record.action;
-      if (action === "review" && escalation) {
-        reviewCheckpoints.push({
-          id: comment.id,
-          finding: currentFinding(result, pr.headRefOid),
-          escalationDigest: record.escalationDigest,
-        });
-      }
       started[action] = {
         ...record,
         commentId: comment.id,
@@ -243,11 +276,6 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
       if (action !== "clarify" && action !== "clarified")
         lastProgress = comment.created_at;
       continue;
-    }
-    if (escalation) {
-      const decision = escalationVerdict(comment.body ?? "", escalation);
-      if (decision)
-        interventions.push({ ...decision, id: comment.id, body: comment.body });
     }
     if (started.clarify) {
       const reply = (comment.body ?? "")
@@ -352,10 +380,12 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
   };
   return {
     state,
-    escalation,
-    interventions,
-    reviewCheckpoints,
+    reservation,
+    launch,
+    launchResult,
+    resolve: started.resolve,
     escalationBlock,
+    notices,
     finding,
     checkpoint: checkpointForRecovery(
       state,
@@ -482,7 +512,10 @@ function escalationContext(number, evidence) {
       );
       if (!linked.pull_request) issueBody = linked.body ?? "";
     } catch (error) {
-      if (!/\(HTTP 404\)\s*$/.test(error.stderr ?? "")) throw error;
+      if (!/\(HTTP 404\)\s*$/.test(error.stderr ?? "")) {
+        evidence.escalationContext = { unavailable: true };
+        return evidence.escalationContext;
+      }
     }
   }
   evidence.escalationContext = { body, issue, issueBody };
@@ -504,190 +537,166 @@ function isStageLabel({ event, label }) {
   return event === "labeled" && stages.has(label?.name);
 }
 
-function escalationExit(timeline, escalation) {
-  const start = commentPosition(timeline, escalation.commentId);
+function pendingEscalationBlock(number, recovery, evidence, blockDigest) {
+  const { state, escalationBlock: block, notices } = recovery;
+  if (!block) return;
+  const blocked = state.stage === "blocked";
+  if (
+    !blocked &&
+    (state.stage !== block.stage ||
+      state.head !== block.head ||
+      state.base !== block.base ||
+      blockDigest !== block.blockDigest)
+  )
+    return;
+
+  const timeline = prTimeline(number, evidence);
+  const start = commentPosition(timeline, block.commentId);
   if (start < 0) return;
-  return timeline
-    .slice(start + 1)
+  const since = timeline.slice(start + 1);
+  if (!blocked) {
+    if (!since.some(isStageLabel)) return block;
+    return;
+  }
+
+  // Associate the notice with the first block after its checkpoint. A later
+  // block after explicit resumption must never replay this checkpoint.
+  const applied = since.findIndex(
+    (entry) => isStageLabel(entry) && entry.label.name === "agent:blocked",
+  );
+  if (
+    applied < 0 ||
+    since
+      .slice(applied + 1)
+      .some(
+        (entry) =>
+          entry.event === "unlabeled" && entry.label?.name === "agent:blocked",
+      )
+  )
+    return;
+  const labels = state.extraLabels.split(",");
+  const overlap = labels.includes("agent:clarify");
+  const source = labels.includes(`agent:${block.stage}`)
+    ? `agent:${block.stage}`
+    : "";
+  if (!notices.has(overlap) && !(notices.has(true) && !overlap))
+    return { ...block, overlap, source, notify: true };
+  if (source) return { ...block, overlap, source };
+}
+
+function escalationState(number, recovery, actor, comments, evidence) {
+  const { state, reservation, launch, launchResult, resolve } = recovery;
+  const active = ["escalate", "escalating"].includes(state.stage);
+  const fields = {
+    escalationId: reservation?.commentId ?? "",
+    escalationStatus: "",
+    escalationDecision: "",
+    escalationIssue: reservation?.issue ?? "",
+    escalationFinding: reservation?.finding ?? "",
+    escalationHandoff: false,
+    escalationReason: "",
+    escalationDigest: "",
+    escalationSpent: Boolean(launch),
+    escalationAttempt: launch?.attempt ?? 0,
+    escalationBudget: reservation?.budget ?? "",
+  };
+  if (
+    !reservation ||
+    !(active || ["changes", "resolving"].includes(state.stage))
+  )
+    return fields;
+
+  const timeline = prTimeline(number, evidence);
+  const origin = commentPosition(timeline, (launch ?? reservation).commentId);
+  const next = timeline
+    .slice(origin + 1)
     .find(
       (entry) =>
         isStageLabel(entry) &&
         !["agent:escalate", "agent:escalating"].includes(entry.label.name),
     );
-}
-
-function escalationHandoff(timeline, state, exit) {
-  if (!exit) return;
-  const destination = ["changes", "resolving"].includes(state.stage)
-    ? "changes"
-    : "review";
-  const labels = timeline.filter(isStageLabel);
-  const active = labels.at(-1)?.label.name;
-  if (active !== `agent:${state.stage}`) return;
-  const inFlight = destination === "changes" ? "resolving" : "reviewing";
-  const offset = state.stage === inFlight ? -2 : -1;
-  const handoff = labels.at(offset);
-  // Recover the label transition even if the decision has since been edited
-  // or deleted. Subsequent loops must not reactivate this handoff.
-  if (
-    handoff === exit &&
-    handoff.label.name === `agent:${destination}` &&
-    labels.at(offset - 1)?.label.name === "agent:escalating"
-  )
-    return handoff;
-}
-
-function pendingEscalationBlock(
-  number,
-  recovery,
-  evidence,
-  blockDigest,
-  actor,
-) {
-  const { state, escalationBlock: block } = recovery;
-  if (!block) return;
-  // Keep the source label until notification succeeds so the ordinary
-  // wake and tick queues can discover an interrupted transition.
-  const blocked = state.stage === "blocked";
-  // Once the label is applied, finish delivering the recorded block notice.
-  // Before it is applied, the evidence must still justify the transition.
-  const hasSource = blocked
-    ? state.extraLabels.split(",").includes(`agent:${block.stage}`)
-    : state.stage === block.stage &&
-      state.head === block.head &&
-      state.base === block.base &&
-      Boolean(blockDigest) &&
-      blockDigest === block.blockDigest;
-  if (!hasSource) return;
-  const timeline = prTimeline(number, evidence);
-  const start = commentPosition(timeline, block.commentId);
-  if (start < 0) return;
-  const stagesSince = timeline.slice(start + 1).filter(isStageLabel);
-  const pending = blocked
-    ? stagesSince.length === 1 && stagesSince[0].label.name === "agent:blocked"
-    : stagesSince.length === 0;
-  if (pending) return block;
-  // A clarification can land while the dispatcher is writing its cap block.
-  // Recover only our overlapping label write and preserve a maintainer block.
-  if (
-    blocked &&
-    block.atCap &&
-    state.extraLabels.split(",").includes("agent:clarify") &&
-    stagesSince.length === 2 &&
-    stagesSince.some(({ label }) => label.name === "agent:clarify") &&
-    stagesSince.some(
-      (entry) =>
-        entry.label.name === "agent:blocked" &&
-        String(entry.actor?.id) === actor,
-    )
-  )
-    return { ...block, superseded: true };
-}
-
-function escalationState(number, recovery, actor, comments, evidence) {
-  const { state, escalation, interventions, reviewCheckpoints } = recovery;
-  const field = {
-    escalationId: escalation?.commentId ?? "",
-    escalationStatus: "",
-    escalationDecision: "",
-    escalationIssue: escalation?.issue ?? "",
-    escalationFinding: escalation?.finding ?? "",
-    escalationHandoff: false,
-    escalationReason: "",
-    escalationDigest: "",
-  };
-  if (!escalation) return field;
-  const active = ["escalate", "escalating"].includes(state.stage);
-  if (
-    !active &&
-    !["changes", "resolving", "review", "reviewing"].includes(state.stage)
-  )
-    return field;
-  const timeline = prTimeline(number, evidence);
-  const exit = escalationExit(timeline, escalation);
-  if (active && exit) {
-    field.escalationStatus = "spent";
-    return field;
-  }
-  const handoff = active ? undefined : escalationHandoff(timeline, state, exit);
-  if (!active && !handoff) return field;
-  field.escalationHandoff = Boolean(handoff);
-  field.escalationStatus = "stale";
-  const handoffIndex = handoff ? timeline.indexOf(handoff) : -1;
-  // Review checkpoints clear live verdicts. The first must supersede the
-  // original finding, and retries must never clear a replacement finding.
-  const reviews =
-    handoff?.label.name === "agent:review"
-      ? reviewCheckpoints.filter(
-          ({ id }) => commentPosition(timeline, id) > handoffIndex,
-        )
-      : [];
-  const finding = reviews.length ? reviews[0].finding : recovery.finding;
-  if (
-    state.head !== escalation.head ||
-    state.base !== escalation.base ||
-    String(finding?.id) !== escalation.finding ||
-    reviews.slice(1).some(({ finding }) => finding) ||
-    (state.stage === "review" && reviews.length && recovery.finding)
-  )
-    return field;
-  const blocker = comments.find(({ id }) => String(id) === escalation.finding);
-  const context = escalationContext(number, evidence);
-  const { issue, issueBody } = context;
-  if (issue !== escalation.issue) return field;
-  if (issueBody === undefined) {
-    field.escalationStatus = "missing-issue";
-    return field;
-  }
-  if (escalationSpec(context, blocker) !== escalation.spec) return field;
-  field.escalationStatus = "pending";
-  let scopeDecisions;
-  let scopeDecision;
-  const intervention = interventions.find(({ id, verdict, scope }) => {
-    if (handoff) {
-      const position = commentPosition(timeline, id);
-      if (position < 0 || position >= handoffIndex) return false;
+  if (active && next) {
+    if (launch) fields.escalationStatus = "spent";
+    else {
+      fields.escalationId = "";
+      fields.escalationBudget = "";
     }
-    if (verdict !== "refine") return true;
-    scopeDecisions ??= paginated(`repos/:owner/:repo/issues/${issue}/comments`);
-    scopeDecision = scopeDecisions.find(
-      (decision) =>
-        String(decision.id) === scope &&
-        String(decision.user?.id) === actor &&
-        decision.body?.startsWith(
-          `**Product scope decision**\n**Escalation:** ${escalation.commentId}\n`,
-        ),
-    );
-    return Boolean(scopeDecision);
-  });
-  if (!intervention) return field;
-  const direction =
-    handoff && (handoff.label.name === "agent:changes" ? "continue" : "refine");
-  if (direction && intervention.verdict !== direction) return field;
-  const escalationDigest = digest(
-    intervention.id,
-    intervention.body,
-    scopeDecision?.id,
-    scopeDecision?.body,
-  );
-  // The first checkpoint pins the direction for this handoff. A retry or
-  // recovery must preserve that binding before its verdict can count.
-  if (
-    reviews.length &&
-    (reviews[0].escalationDigest !== escalationDigest ||
-      reviews.at(-1).escalationDigest !== escalationDigest)
-  ) {
-    field.escalationStatus = "stale";
-    return field;
+    return fields;
   }
-  field.escalationDigest = escalationDigest;
-  field.escalationStatus = intervention.verdict;
-  field.escalationDecision = intervention.id;
-  // Keep the shell's field separator and Telegram Markdown out of the notice.
-  field.escalationReason = intervention.rationale
-    .replace(/[|*_\x60[\]\\]/g, " ")
+  const labels = timeline.filter(isStageLabel);
+  const offset = state.stage === "resolving" ? -2 : -1;
+  const handoff =
+    launch &&
+    !active &&
+    next &&
+    labels.at(-1)?.label.name === `agent:${state.stage}` &&
+    labels.at(offset) === next &&
+    next.label.name === "agent:changes" &&
+    labels.at(offset - 1)?.label.name === "agent:escalating";
+  if (!active && !handoff) return fields;
+  fields.escalationHandoff = Boolean(handoff);
+
+  const handoffPosition = handoff ? timeline.indexOf(next) : -1;
+  let decision;
+  if (launch) {
+    for (const comment of comments) {
+      if (String(comment.user?.id) !== actor) continue;
+      const verdict = escalationVerdict(comment.body ?? "", reservation);
+      if (!verdict) continue;
+      const position = commentPosition(timeline, comment.id);
+      if (position <= origin || (handoff && position >= handoffPosition))
+        continue;
+      decision = { ...verdict, id: comment.id, body: comment.body };
+      break;
+    }
+  }
+
+  if (active && launch && !launchResult && !decision) {
+    fields.escalationStatus = "uncertain";
+    return fields;
+  }
+  fields.escalationStatus = "stale";
+  if (
+    origin < 0 ||
+    state.head !== reservation.head ||
+    state.base !== reservation.base ||
+    String(recovery.finding?.id) !== reservation.finding
+  )
+    return fields;
+  const blocker = comments.find(({ id }) => String(id) === reservation.finding);
+  const context = escalationContext(number, evidence);
+  if (context.unavailable) {
+    fields.escalationStatus = "unavailable";
+    return fields;
+  }
+  if (context.issue !== reservation.issue) return fields;
+  if (context.issueBody === undefined) {
+    fields.escalationStatus = "missing-issue";
+    return fields;
+  }
+  if (escalationSpec(context, blocker) !== reservation.spec) return fields;
+  if (!decision) {
+    fields.escalationStatus = !launch
+      ? "reserved"
+      : launchResult === "retry" && !handoff
+        ? "retry"
+        : "inconclusive";
+    return fields;
+  }
+  fields.escalationDigest = digest(decision.id, decision.body);
+  if (
+    handoff &&
+    (decision.verdict !== "continue" ||
+      (state.stage === "resolving" &&
+        resolve?.escalationDigest !== fields.escalationDigest))
+  )
+    return fields;
+  fields.escalationStatus = decision.verdict;
+  fields.escalationDecision = decision.id;
+  fields.escalationReason = decision.reason
+    .replace(/[|*_`[\]\\]/g, " ")
     .slice(0, 240);
-  return field;
+  return fields;
 }
 
 function checkExistingActor(actor) {
@@ -829,17 +838,32 @@ function main([
     });
     return;
   }
+  if (command === "escalation-result" || command === "escalation-notified") {
+    if (!sha.test(action) || !numberId.test(head))
+      throw new Error("Invalid escalation checkpoint reference");
+    const payload =
+      command === "escalation-result"
+        ? { ticket: head, attempt: Number(requests), outcome: role }
+        : { block: head, overlap: requests === "true" };
+    postCheckpoint(number, {
+      action: command,
+      head: action,
+      requests: [],
+      ...payload,
+    });
+    return;
+  }
   if (command === "record") {
     const ids = requests ? requests.split(",") : [];
     if (
       !actions.has(action) ||
       action === "escalate" ||
-      action === "escalation-block" ||
+      action.startsWith("escalation-") ||
       !sha.test(head) ||
       !ids.every((id) => requestId.test(id)) ||
       (role && !clarificationRoles.has(role)) ||
       (escalationDigest &&
-        (action !== "review" || !sha256.test(escalationDigest)))
+        (action !== "resolve" || !sha256.test(escalationDigest)))
     ) {
       throw new Error("Invalid dispatcher checkpoint");
     }
@@ -852,10 +876,8 @@ function main([
     });
     return;
   }
-  if (command !== "read" && command !== "begin-escalation")
-    throw new Error(
-      "Expected read, record, begin-escalation, check-actor, or ci-green",
-    );
+  if (!["read", "begin-escalation", "launch-escalation"].includes(command))
+    throw new Error("Unknown PR state command");
   const pr = JSON.parse(
     gh(
       "pr",
@@ -877,16 +899,6 @@ function main([
     ? loadRecoveryState(pr, number, comments, actor, evidence)
     : readPrState(pr, [], [], actor);
   const { state } = recovery;
-  if (
-    command === "begin-escalation" &&
-    (!active ||
-      state.stage !== "escalate" ||
-      state.head !== action ||
-      state.base !== head ||
-      recovery.escalation ||
-      !recovery.finding)
-  )
-    return;
   const escalation = escalationState(
     number,
     recovery,
@@ -894,20 +906,25 @@ function main([
     comments,
     evidence,
   );
-  const { stage } = recovery.state;
+  const { stage } = state;
   const escalating = stage === "escalate" || stage === "escalating";
   let blockDigest = "";
   if (
     active &&
     (escalating ||
-      (action === "block" && recovery.escalation) ||
-      escalation.escalationStatus === "missing-issue" ||
+      (action === "block" && recovery.launch) ||
+      escalation.escalationHandoff ||
       stage === recovery.escalationBlock?.stage)
   ) {
     const context = escalationContext(number, evidence);
-    if (escalating && !recovery.escalation && context.issue) {
-      escalation.escalationIssue = context.issue;
-      if (context.issueBody === undefined)
+    if (context.unavailable) escalation.escalationStatus = "unavailable";
+    if (escalating && !context.unavailable) {
+      escalation.escalationIssue = context.issue ?? "";
+      if (
+        !escalation.escalationId &&
+        context.issue &&
+        context.issueBody === undefined
+      )
         escalation.escalationStatus = "missing-issue";
     }
     const finding = comments.find(({ id }) => id === recovery.finding?.id);
@@ -920,10 +937,17 @@ function main([
       escalation.escalationDigest,
     );
     if (command === "begin-escalation") {
-      // Charge the budget only for the context the cap lookup checked.
-      if (blockDigest !== requests) return;
       const spec = escalationSpec(context, finding);
-      if (!spec) return;
+      if (
+        stage !== "escalate" ||
+        state.head !== action ||
+        state.base !== head ||
+        blockDigest !== requests ||
+        recovery.launch ||
+        escalation.escalationId ||
+        !spec
+      )
+        return;
       postCheckpoint(number, {
         action: "escalate",
         head: state.head,
@@ -932,16 +956,39 @@ function main([
         issue: context.issue,
         spec,
         finding: String(finding.id),
+        budget: role,
       });
       return;
     }
+    if (command === "launch-escalation") {
+      const status = escalation.escalationStatus;
+      if (
+        stage !== "escalating" ||
+        state.head !== action ||
+        state.base !== head ||
+        blockDigest !== requests ||
+        !["reserved", "retry"].includes(status) ||
+        (status === "reserved" && role !== escalation.escalationBudget)
+      )
+        return;
+      const attempt = escalation.escalationAttempt + 1;
+      postCheckpoint(number, {
+        action: "escalation-launch",
+        head: state.head,
+        requests: [],
+        ticket: String(escalation.escalationId),
+        attempt,
+      });
+      console.log(attempt);
+      return;
+    }
   }
+  if (command !== "read") return;
   const pendingBlock = pendingEscalationBlock(
     number,
     recovery,
     evidence,
     blockDigest,
-    actor,
   );
   console.log(
     Object.values({
@@ -950,7 +997,10 @@ function main([
       escalationBlockDigest: blockDigest,
       escalationBlockReason: pendingBlock?.reason ?? "",
       escalationBlockAtCap: pendingBlock?.atCap ?? false,
-      escalationBlockSuperseded: pendingBlock?.superseded ?? false,
+      escalationBlockId: pendingBlock?.commentId ?? "",
+      escalationBlockOverlap: pendingBlock?.overlap ?? false,
+      escalationBlockSource: pendingBlock?.source ?? "",
+      escalationBlockNotify: pendingBlock?.notify ?? false,
     }).join("|"),
   );
 }
