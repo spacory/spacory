@@ -51,8 +51,13 @@ finish_escalation_block() {
   fi
 }
 
+has_blocking_verdict() {
+  [ "$PR_ENGINEER" = changes ] || [ "$PR_PRODUCT" = changes ]
+}
+
 run_pr_escalation() {
-  local pr="$1" attempt=1 rc=0 context
+  local pr="$1" attempt=1 rc=0 context rounds evidence="$PR_ESCALATION_BLOCK_DIGEST"
+  local head="$PR_HEAD" base="$PR_BASE"
   if [ -z "$PR_ESCALATION_ID" ]; then
     if [ "$PR_STAGE" = escalating ]; then
       block_escalation "$pr" "Product escalation is missing its checkpoint"
@@ -60,11 +65,16 @@ run_pr_escalation() {
     fi
     # A queued label can survive a crash before the durable budget is charged.
     # Open a ticket only for a live blocking verdict at the cap.
-    if [ "$PR_ENGINEER" != changes ] && [ "$PR_PRODUCT" != changes ]; then
+    if ! has_blocking_verdict; then
       move_pr "$pr" review
       return
     fi
-    if [ "$(review_rounds "$pr")" -lt "$MAX_ROUNDS" ]; then
+    rounds="$(review_rounds "$pr")" || return 1
+    read_pr "$pr"
+    [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalate ] && [ -z "$PR_ESCALATION_ID" ] &&
+      [ "$PR_HEAD" = "$head" ] && [ "$PR_BASE" = "$base" ] &&
+      [ "$PR_ESCALATION_BLOCK_DIGEST" = "$evidence" ] || return 0
+    if [ "$rounds" -lt "$MAX_ROUNDS" ]; then
       move_pr "$pr" changes
       return
     fi
@@ -232,11 +242,13 @@ run_pr_verdict() {  # PR, review | acceptance
 run_pr_push() {  # PR, resolve | reconcile
   local pr="$1" mode="$2" head="$PR_HEAD" stage="$PR_STAGE" rounds attempt=1 rc=0 context
   if [ "$mode" = resolve ]; then
-    rounds="$(review_rounds "$pr")"
+    rounds="$(review_rounds "$pr")" || return 1
     if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
       read_pr "$pr" block
       [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "$stage" ] && [ "$PR_HEAD" = "$head" ] || return 0
-      if [ -n "$PR_ESCALATION_ID" ]; then
+      if ! has_blocking_verdict; then
+        move_pr "$pr" review
+      elif [ -n "$PR_ESCALATION_ID" ]; then
         block_escalation "$pr" "hit SPACORY_MAX_ROUNDS ($MAX_ROUNDS) after using the automatic Product escalation" cap
       else
         move_pr "$pr" escalate
@@ -347,16 +359,28 @@ intake_pr() {
 # Drain one PR while eligible; each completed action re-enters this selector.
 # Late events carry only the PR number. Progress depends on current GitHub state.
 drive_pr() {
-  local pr="$1" intake="${2:-0}" linked_issue="${3:-}" transition=0 announce=0 live
+  local pr="$1" intake="${2:-0}" linked_issue="${3:-}" transition=0 announce=0 live rounds evidence
   while [ "$transition" -lt 50 ]; do
     transition=$((transition + 1))
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] || return 0
-    if [ -n "$PR_ESCALATION_BLOCK_REASON" ] &&
-      { [ "$PR_STAGE" = blocked ] || [ "$PR_ESCALATION_BLOCK_AT_CAP" != true ] ||
-        [ "$(review_rounds "$pr")" -ge "$MAX_ROUNDS" ]; }; then
-      finish_escalation_block "$pr"
-      return 0
+    if [ -n "$PR_ESCALATION_BLOCK_REASON" ]; then
+      if [ "$PR_STAGE" = blocked ] || [ "$PR_ESCALATION_BLOCK_AT_CAP" != true ]; then
+        finish_escalation_block "$pr"
+        return 0
+      fi
+      evidence="$PR_ESCALATION_BLOCK_DIGEST"
+      rounds="$(review_rounds "$pr")" || return 1
+      # The budget lookup may race with a maintainer request or evidence edit.
+      # Reselect the pending checkpoint before applying its label.
+      read_pr "$pr"
+      [ "$PR_ELIGIBLE" = true ] || return 0
+      if [ "$PR_ESCALATION_BLOCK_AT_CAP" = true ] &&
+        [ "$PR_ESCALATION_BLOCK_DIGEST" = "$evidence" ] &&
+        [ "$rounds" -ge "$MAX_ROUNDS" ] && has_blocking_verdict; then
+        finish_escalation_block "$pr"
+        return 0
+      fi
     fi
     if [ "$PR_STAGE" != blocked ] && [ -n "$PR_EXTRA_LABELS" ]; then
       gh pr edit "$pr" --remove-label "$PR_EXTRA_LABELS" >/dev/null

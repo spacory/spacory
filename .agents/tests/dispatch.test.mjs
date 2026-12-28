@@ -98,8 +98,23 @@ function mock() {
               : state.comments,
         ]);
       else if (verb.includes("/compare/")) output(state.behind ?? 0);
-      else if (verb === "graphql") output(state.issueEdited ?? "");
-      else if (verb.endsWith("/issues/12")) {
+      else if (verb === "graphql") {
+        if (state.clarifyOnBudgetLookup) {
+          add(state.clarifyOnBudgetLookup);
+          state.labels.push("agent:clarify");
+          state.timeline.push({
+            event: "labeled",
+            label: { name: "agent:clarify" },
+            created_at: state.comments.at(-1).created_at,
+          });
+          delete state.clarifyOnBudgetLookup;
+          save();
+        }
+        if (state.issueEditLookupFails || state.issueLookupError === 404) {
+          console.error("gh: issue edit timestamp unavailable");
+          process.exitCode = 1;
+        } else output(state.issueEdited ?? "");
+      } else if (verb.endsWith("/issues/12")) {
         if (state.issueLookupError) {
           console.error(
             `gh: issue lookup failed (HTTP ${state.issueLookupError})`,
@@ -487,7 +502,9 @@ function fixture(t, overrides = {}, options = {}) {
         SPACORY_REVIEWER_RESUME: options.usage ? "1" : "0",
       },
       encoding: "utf8",
-      timeout: 30000,
+      // Full handoffs spawn a fresh GitHub CLI mock for each request.
+      // Allow for process startup on shared CI runners.
+      timeout: 120000,
     });
   return {
     get,
@@ -1140,7 +1157,7 @@ test("the refreshed loop blocks at the cap and human label or spec changes never
   assert.equal(escalationTickets(reopened).length, 1);
 });
 
-test("a review-budget reset invalidates a pending cap block", (t) => {
+test("a pending cap block requires a current finding, stage, and review budget", async (t) => {
   const f = fixture(
     t,
     {
@@ -1150,9 +1167,6 @@ test("a review-budget reset invalidates a pending cap block", (t) => {
         { mode: "escalate" },
         { mode: "resolve", push: "b" },
         exhaustedReview,
-        { mode: "resolve", push: "c" },
-        { mode: "review" },
-        { mode: "acceptance" },
       ],
     },
     { maxRounds: 1 },
@@ -1161,24 +1175,75 @@ test("a review-budget reset invalidates a pending cap block", (t) => {
   const interrupted = f.get();
   assert.deepEqual(interrupted.labels, ["agent:changes"]);
   assert.match(interrupted.comments.at(-1).body, /hit SPACORY_MAX_ROUNDS/);
-  f.set({
-    ...interrupted,
-    issueEdited: interrupted.comments.at(-1).created_at,
-  });
-  const state = f.dispatch("tick");
-  assert.deepEqual(calls(state), [
-    "review",
-    "escalate",
-    "resolve",
-    "review",
-    "resolve",
-    "review",
-    "acceptance",
-  ]);
-  assert.deepEqual(state.labels, ["agent:accepted"]);
-  assert.equal(escalationTickets(state).length, 1);
-  assert.ok(
-    state.notifications.every((message) => !message.includes("blocked")),
+  const completed = (state, additionalCalls) => {
+    assert.deepEqual(calls(state), [...calls(interrupted), ...additionalCalls]);
+    assert.deepEqual(state.labels, ["agent:accepted"]);
+    assert.equal(escalationTickets(state).length, 1);
+    assert.equal(
+      state.comments.filter(({ body }) =>
+        body.startsWith('<!-- spacory-dispatch {"action":"escalation-block"'),
+      ).length,
+      1,
+    );
+    assert.ok(
+      state.notifications.every((message) => !message.includes("blocked")),
+    );
+  };
+
+  await t.test(
+    "an edited approval cannot create a replacement cap block",
+    () => {
+      const state = structuredClone(interrupted);
+      const verdict = state.comments.at(-2);
+      assert.match(verdict.body, /Verdict:\*\* changes requested/);
+      verdict.body = verdict.body.replace("changes requested", "approve");
+      f.set(state);
+      completed(f.dispatch("wake", "pr", "34"), ["review", "acceptance"]);
+    },
+  );
+
+  await t.test(
+    "a clarification requested during budget lookup takes priority",
+    () => {
+      f.set({
+        ...interrupted,
+        clarifyOnBudgetLookup:
+          "Please confirm the scope.\n/agent clarify engineer",
+      });
+      completed(f.dispatch("wake", "pr", "34"), [
+        "clarify",
+        "review",
+        "acceptance",
+      ]);
+    },
+  );
+
+  await t.test(
+    "an unavailable edit timestamp postpones a cap decision until a budget reset can be read",
+    () => {
+      const state = {
+        ...interrupted,
+        issueBody: "Edited acceptance criteria.",
+        issueEditLookupFails: true,
+        answers: [{ mode: "resolve", push: "c" }],
+      };
+      f.set(state);
+      const unavailable = f.run("wake", "pr", "34");
+      assert.equal(unavailable.status, 1);
+      assert.match(unavailable.stderr, /review budget is unavailable/);
+      assert.deepEqual(f.get(), state);
+
+      f.set({
+        ...state,
+        issueEditLookupFails: false,
+        issueEdited: interrupted.comments.at(-1).created_at,
+      });
+      completed(f.dispatch("wake", "pr", "34"), [
+        "resolve",
+        "review",
+        "acceptance",
+      ]);
+    },
   );
 });
 

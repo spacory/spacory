@@ -159,8 +159,7 @@ triage_verdict_of() {  # $1=body
 # the issue number a PR closes (from its "Closes/Fixes/Resolves #N" body), or "".
 issue_for_pr() {  # $1=pr
   gh pr view "$1" --json body \
-    --jq '(.body // "") | capture("(?i)(clos|fix|resolv)e[sd]? +#(?<n>[0-9]+)") | .n' \
-    2>/dev/null || true
+    --jq '(.body // "") | first(capture("(?i)\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) +#(?<n>[1-9][0-9]*)").n) // ""'
 }
 
 # The resolve↔review "loop" labels — the ping-pong the round cap guards. Every other
@@ -185,8 +184,7 @@ loop_entry_time() {  # $1=pr
   | awk -F'\t' -v loops="$AGENT_LOOP_LABELS" '
       BEGIN { n=split(loops, a, " "); for (i=1;i<=n;i++) loop[a[i]]=1 }
       { if (($2 in loop) && (prev=="" || !(prev in loop))) reset=$1; prev=$2 }
-      END { print reset }' \
-  || echo ""
+      END { print reset }'
 }
 
 # ISO time the review-round budget was last reset — the LATER of two principled
@@ -196,19 +194,24 @@ loop_entry_time() {  # $1=pr
 #       reconcile, a Product escalation, a rebase-then-relabel, or the first implement.
 #   (b) the SPEC MOVED — the linked issue's body was last edited (a human, directly
 #       or via agent:clarify); legitimate spec growth isn't non-convergence.
-# "" (no signal at all) sorts before every ISO timestamp, so a missing value safely
-# counts ALL rounds rather than zeroing the guard.
+# An empty timestamp means there was no reset. An unavailable lookup means the
+# budget is unknown and the dispatcher must retry before acting on the cap.
 budget_reset_time() {  # $1=pr
-  local edited="" entry=""
-  local issue; issue="$(issue_for_pr "$1")"
+  local edited="" entry="" issue lookup
+  issue="$(issue_for_pr "$1")" || return 1
   if [ -n "$issue" ]; then
-    local nwo; nwo="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo "")"
-    if [ -n "$nwo" ]; then
-      edited="$(gh api graphql -f query="query{repository(owner:\"${nwo%%/*}\",name:\"${nwo##*/}\"){issue(number:$issue){lastEditedAt}}}" \
-        --jq '.data.repository.issue.lastEditedAt // ""' 2>/dev/null || echo "")"
+    if ! edited="$(gh api graphql -f query="query{repository(owner:\"${GH_REPO%%/*}\",name:\"${GH_REPO##*/}\"){issue(number:$issue){lastEditedAt}}}" \
+      --jq '.data.repository.issue.lastEditedAt // ""' 2>/dev/null)"; then
+      # A confirmed missing issue has no edit timestamp. The escalation
+      # selector handles the missing reference with its normal block reason.
+      if lookup="$(gh api "repos/:owner/:repo/issues/$issue" 2>&1)" ||
+        [[ "$lookup" != *"(HTTP 404)" ]]; then
+        return 1
+      fi
+      edited=""
     fi
   fi
-  entry="$(loop_entry_time "$1")"
+  entry="$(loop_entry_time "$1")" || return 1
   # echo the later of the two ISO-8601 timestamps (they compare correctly as strings).
   if [[ "$entry" > "$edited" ]]; then echo "$entry"; else echo "$edited"; fi
 }
@@ -219,7 +222,11 @@ budget_reset_time() {  # $1=pr
 # edit resets the clock. The cap trips on genuine agent-vs-agent stalling, not on evolving
 # requirements or on a converged PR being reopened for one more change.
 review_rounds() {  # $1=pr
-  local since; since="$(budget_reset_time "$1")"
+  local since
+  if ! since="$(budget_reset_time "$1")"; then
+    log "  PR #$1 review budget is unavailable; retrying on the next wake." >&2
+    return 1
+  fi
   gh pr view "$1" --json comments \
     --jq "[.comments[] | select(.createdAt > \"$since\") | select(.body | test(\"Engineer review\"))] | length"
 }
