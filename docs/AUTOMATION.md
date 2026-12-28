@@ -76,7 +76,11 @@ exhaustion, an inconclusive escalation, or a request for a human decision sets
 The dispatcher records the reason before blocking and revalidates the live
 revision, linked issue, blocking finding, and Product verdict before applying a
 pending block. A block caused by the round cap also requires the live review
-budget to be exhausted. The dispatcher keeps the source label until the
+budget to be exhausted. The first escalation checkpoint uses the same evidence
+as the cap decision. When the budget is temporarily unavailable, the dispatcher
+defers that PR and continues the scheduled scan. A clarification request that
+overlaps the dispatcher's cap block takes priority, including after a restart.
+The dispatcher keeps the source label until the
 notification succeeds, so a later tick can finish an interrupted transition.
 An interruption between delivery and label cleanup can repeat the notification.
 Maintainers can unblock and select the next pipeline stage as usual.

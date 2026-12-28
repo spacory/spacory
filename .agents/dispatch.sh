@@ -202,10 +202,11 @@ budget_reset_time() {  # $1=pr
   if [ -n "$issue" ]; then
     if ! edited="$(gh api graphql -f query="query{repository(owner:\"${GH_REPO%%/*}\",name:\"${GH_REPO##*/}\"){issue(number:$issue){lastEditedAt}}}" \
       --jq '.data.repository.issue.lastEditedAt // ""' 2>/dev/null)"; then
-      # A confirmed missing issue has no edit timestamp. The escalation
-      # selector handles the missing reference with its normal block reason.
-      if lookup="$(gh api "repos/:owner/:repo/issues/$issue" 2>&1)" ||
-        [[ "$lookup" != *"(HTTP 404)" ]]; then
+      # The escalation selector handles missing issues and closing references
+      # to PRs. An actual issue with an unreadable timestamp must wait.
+      if lookup="$(gh api "repos/:owner/:repo/issues/$issue" --jq 'has("pull_request")' 2>&1)"; then
+        [ "$lookup" = true ] || return 1
+      elif [[ "$lookup" != *"(HTTP 404)" ]]; then
         return 1
       fi
       edited=""

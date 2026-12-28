@@ -14,7 +14,8 @@ read_pr() {
     PR_ACTIVE_CLARIFY_ROLE PR_CLARIFY_REPLIES PR_EXTRA_LABELS PR_CONDITIONAL_CLARIFY_HEAD \
     PR_ESCALATION_ID PR_ESCALATION_STATUS PR_ESCALATION_DECISION PR_ESCALATION_ISSUE \
     PR_ESCALATION_FINDING PR_ESCALATION_HANDOFF PR_ESCALATION_REASON PR_ESCALATION_DIGEST \
-    PR_ESCALATION_BLOCK_DIGEST PR_ESCALATION_BLOCK_REASON PR_ESCALATION_BLOCK_AT_CAP <<<"$state"
+    PR_ESCALATION_BLOCK_DIGEST PR_ESCALATION_BLOCK_REASON PR_ESCALATION_BLOCK_AT_CAP \
+    PR_ESCALATION_BLOCK_SUPERSEDED <<<"$state"
 }
 
 escalation_direction() {
@@ -44,6 +45,10 @@ finish_escalation_block() {
     read_pr "$pr"
     [ "$PR_STAGE" = blocked ] && [ "$PR_ESCALATION_BLOCK_REASON" = "$reason" ] || return 0
   fi
+  if [ "$PR_ESCALATION_BLOCK_SUPERSEDED" = true ]; then
+    gh pr edit "$pr" --remove-label agent:blocked >/dev/null
+    return
+  fi
   log "BLOCKED pr #$pr — $reason"
   # A failed send leaves the source label in place for the next recovery tick.
   if "$SCRIPT_DIR/notify.sh" "🚧 Spacory agents: pr #$pr blocked — $reason. Needs a human."; then
@@ -56,20 +61,13 @@ has_blocking_verdict() {
 }
 
 run_pr_escalation() {
-  local pr="$1" attempt=1 rc=0 context rounds evidence="$PR_ESCALATION_BLOCK_DIGEST"
+  local pr="$1" rounds="$2" attempt=1 rc=0 context evidence="$PR_ESCALATION_BLOCK_DIGEST"
   local head="$PR_HEAD" base="$PR_BASE"
   if [ -z "$PR_ESCALATION_ID" ]; then
     if [ "$PR_STAGE" = escalating ]; then
       block_escalation "$pr" "Product escalation is missing its checkpoint"
       return
     fi
-    # A queued label can survive a crash before the durable budget is charged.
-    # Open a ticket only for a live blocking verdict at the cap.
-    if ! has_blocking_verdict; then
-      move_pr "$pr" review
-      return
-    fi
-    rounds="$(review_rounds "$pr")" || return 1
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = escalate ] && [ -z "$PR_ESCALATION_ID" ] &&
       [ "$PR_HEAD" = "$head" ] && [ "$PR_BASE" = "$base" ] &&
@@ -83,7 +81,7 @@ run_pr_escalation() {
     elif [ -z "$PR_ESCALATION_ISSUE" ]; then
       block_escalation "$pr" "Product escalation needs a linked issue and current blocking verdict" cap
     else
-      node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$PR_HEAD"
+      node "$SCRIPT_DIR/pr-state.mjs" begin-escalation "$pr" "$head" "$base" "$evidence"
     fi
     return
   fi
@@ -239,10 +237,9 @@ run_pr_verdict() {  # PR, review | acceptance
   done
 }
 
-run_pr_push() {  # PR, resolve | reconcile
-  local pr="$1" mode="$2" head="$PR_HEAD" stage="$PR_STAGE" rounds attempt=1 rc=0 context
+run_pr_push() {  # PR, resolve | reconcile, rounds (for resolve)
+  local pr="$1" mode="$2" rounds="${3:-}" head="$PR_HEAD" stage="$PR_STAGE" attempt=1 rc=0 context
   if [ "$mode" = resolve ]; then
-    rounds="$(review_rounds "$pr")" || return 1
     if [ "$rounds" -ge "$MAX_ROUNDS" ]; then
       read_pr "$pr" block
       [ "$PR_ELIGIBLE" = true ] && [ "$PR_STAGE" = "$stage" ] && [ "$PR_HEAD" = "$head" ] || return 0
@@ -365,20 +362,23 @@ drive_pr() {
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] || return 0
     if [ -n "$PR_ESCALATION_BLOCK_REASON" ]; then
-      if [ "$PR_STAGE" = blocked ] || [ "$PR_ESCALATION_BLOCK_AT_CAP" != true ]; then
-        finish_escalation_block "$pr"
-        return 0
+      if [ "$PR_STAGE" != blocked ] && [ "$PR_ESCALATION_BLOCK_AT_CAP" = true ]; then
+        evidence="$PR_ESCALATION_BLOCK_DIGEST"
+        rounds="$(review_rounds "$pr")" || return 0
+        # Reselect the pending checkpoint after reading the budget, which may
+        # race with a maintainer request or evidence edit.
+        read_pr "$pr"
+        [ "$PR_ELIGIBLE" = true ] || return 0
+        if [ "$PR_STAGE" != blocked ] && { [ "$PR_ESCALATION_BLOCK_AT_CAP" != true ] ||
+          [ "$PR_ESCALATION_BLOCK_DIGEST" != "$evidence" ] ||
+          [ "$rounds" -lt "$MAX_ROUNDS" ] || ! has_blocking_verdict; }; then
+          # The live stage can proceed with its current evidence.
+          PR_ESCALATION_BLOCK_REASON=''
+        fi
       fi
-      evidence="$PR_ESCALATION_BLOCK_DIGEST"
-      rounds="$(review_rounds "$pr")" || return 1
-      # The budget lookup may race with a maintainer request or evidence edit.
-      # Reselect the pending checkpoint before applying its label.
-      read_pr "$pr"
-      [ "$PR_ELIGIBLE" = true ] || return 0
-      if [ "$PR_ESCALATION_BLOCK_AT_CAP" = true ] &&
-        [ "$PR_ESCALATION_BLOCK_DIGEST" = "$evidence" ] &&
-        [ "$rounds" -ge "$MAX_ROUNDS" ] && has_blocking_verdict; then
+      if [ -n "$PR_ESCALATION_BLOCK_REASON" ]; then
         finish_escalation_block "$pr"
+        [ "$PR_ESCALATION_BLOCK_SUPERSEDED" != true ] || continue
         return 0
       fi
     fi
@@ -402,7 +402,18 @@ drive_pr() {
     case "$PR_STAGE" in
       '') return 0 ;;
       blocked) return 0 ;;
-      escalate|escalating) run_pr_escalation "$pr" ;;
+      escalate|escalating)
+        rounds=''
+        if [ "$PR_STAGE" = escalate ] && [ -z "$PR_ESCALATION_ID" ]; then
+          # Charge a queued escalation only for a live blocker at the cap.
+          if ! has_blocking_verdict; then
+            move_pr "$pr" review
+            continue
+          fi
+          rounds="$(review_rounds "$pr")" || return 0
+        fi
+        run_pr_escalation "$pr" "$rounds"
+        ;;
       clarify|clarifying)
         if [ -n "$PR_REQUESTS" ]; then
           run_pr_clarification "$pr"
@@ -426,7 +437,8 @@ drive_pr() {
           { [ "$PR_STAGE" = changes ] && [ -n "$PR_CHANGE_HEAD" ] && [ "$PR_CHANGE_HEAD" != "$PR_HEAD" ] && [ "$PR_ENGINEER" = none ]; }; then
           move_pr "$pr" review
         else
-          run_pr_push "$pr" resolve
+          rounds="$(review_rounds "$pr")" || return 0
+          run_pr_push "$pr" resolve "$rounds"
         fi
         ;;
       review)

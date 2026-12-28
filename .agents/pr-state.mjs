@@ -537,7 +537,13 @@ function escalationHandoff(timeline, state, exit) {
     return handoff;
 }
 
-function pendingEscalationBlock(number, recovery, evidence, blockDigest) {
+function pendingEscalationBlock(
+  number,
+  recovery,
+  evidence,
+  blockDigest,
+  actor,
+) {
   const { state, escalationBlock: block } = recovery;
   if (!block) return;
   // Keep the source label until notification succeeds so the ordinary
@@ -561,6 +567,21 @@ function pendingEscalationBlock(number, recovery, evidence, blockDigest) {
     ? stagesSince.length === 1 && stagesSince[0].label.name === "agent:blocked"
     : stagesSince.length === 0;
   if (pending) return block;
+  // A clarification can land while the dispatcher is writing its cap block.
+  // Recover only our overlapping label write and preserve a maintainer block.
+  if (
+    blocked &&
+    block.atCap &&
+    state.extraLabels.split(",").includes("agent:clarify") &&
+    stagesSince.length === 2 &&
+    stagesSince.some(({ label }) => label.name === "agent:clarify") &&
+    stagesSince.some(
+      (entry) =>
+        entry.label.name === "agent:blocked" &&
+        String(entry.actor?.id) === actor,
+    )
+  )
+    return { ...block, superseded: true };
 }
 
 function escalationState(number, recovery, actor, comments, evidence) {
@@ -855,33 +876,17 @@ function main([
   const recovery = active
     ? loadRecoveryState(pr, number, comments, actor, evidence)
     : readPrState(pr, [], [], actor);
-  if (command === "begin-escalation") {
-    const { state, escalation, finding } = recovery;
-    if (
+  const { state } = recovery;
+  if (
+    command === "begin-escalation" &&
+    (!active ||
       state.stage !== "escalate" ||
       state.head !== action ||
-      escalation ||
-      !finding
-    )
-      return;
-    const context = escalationContext(number, evidence);
-    const spec = escalationSpec(
-      context,
-      comments.find(({ id }) => id === finding.id),
-    );
-    if (!spec) return;
-    const record = {
-      action: "escalate",
-      head: state.head,
-      base: state.base,
-      requests: [],
-      issue: context.issue,
-      spec,
-      finding: String(finding.id),
-    };
-    postCheckpoint(number, record);
+      state.base !== head ||
+      recovery.escalation ||
+      !recovery.finding)
+  )
     return;
-  }
   const escalation = escalationState(
     number,
     recovery,
@@ -914,12 +919,29 @@ function main([
       escalation.escalationStatus,
       escalation.escalationDigest,
     );
+    if (command === "begin-escalation") {
+      // Charge the budget only for the context the cap lookup checked.
+      if (blockDigest !== requests) return;
+      const spec = escalationSpec(context, finding);
+      if (!spec) return;
+      postCheckpoint(number, {
+        action: "escalate",
+        head: state.head,
+        base: state.base,
+        requests: [],
+        issue: context.issue,
+        spec,
+        finding: String(finding.id),
+      });
+      return;
+    }
   }
   const pendingBlock = pendingEscalationBlock(
     number,
     recovery,
     evidence,
     blockDigest,
+    actor,
   );
   console.log(
     Object.values({
@@ -928,6 +950,7 @@ function main([
       escalationBlockDigest: blockDigest,
       escalationBlockReason: pendingBlock?.reason ?? "",
       escalationBlockAtCap: pendingBlock?.atCap ?? false,
+      escalationBlockSuperseded: pendingBlock?.superseded ?? false,
     }).join("|"),
   );
 }

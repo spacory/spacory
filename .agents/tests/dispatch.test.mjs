@@ -49,6 +49,17 @@ function mock() {
     });
   };
   const arg = (name) => args[args.indexOf(name) + 1];
+  const requestClarification = (key) => {
+    add(state[key]);
+    state.labels.push("agent:clarify");
+    state.timeline.push({
+      event: "labeled",
+      label: { name: "agent:clarify" },
+      created_at: state.comments.at(-1).created_at,
+    });
+    delete state[key];
+    save();
+  };
   if (command === "gh") {
     const [kind, verb, number] = args;
     if (process.env.GH_REPO !== "example-org/editor-fork")
@@ -99,28 +110,46 @@ function mock() {
         ]);
       else if (verb.includes("/compare/")) output(state.behind ?? 0);
       else if (verb === "graphql") {
-        if (state.clarifyOnBudgetLookup) {
-          add(state.clarifyOnBudgetLookup);
-          state.labels.push("agent:clarify");
-          state.timeline.push({
-            event: "labeled",
-            label: { name: "agent:clarify" },
-            created_at: state.comments.at(-1).created_at,
-          });
-          delete state.clarifyOnBudgetLookup;
+        if (state.clarifyOnBudgetLookup)
+          requestClarification("clarifyOnBudgetLookup");
+        if (
+          state.specEditBeforeCheckpoint &&
+          state.labels.includes("agent:escalate")
+        ) {
+          state.escalationIssueReadsAfterBudget = 0;
           save();
         }
-        if (state.issueEditLookupFails || state.issueLookupError === 404) {
+        if (
+          state.issueEditLookupFails ||
+          state.issueLookupError === 404 ||
+          state.issueIsPullRequest
+        ) {
           console.error("gh: issue edit timestamp unavailable");
           process.exitCode = 1;
         } else output(state.issueEdited ?? "");
       } else if (verb.endsWith("/issues/12")) {
+        if (state.escalationIssueReadsAfterBudget !== undefined) {
+          state.escalationIssueReadsAfterBudget += 1;
+          if (state.escalationIssueReadsAfterBudget === 2) {
+            state.issueBody = state.specEditBeforeCheckpoint;
+            state.issueEdited = state.comments.at(-1).created_at;
+            delete state.specEditBeforeCheckpoint;
+            delete state.escalationIssueReadsAfterBudget;
+          }
+          save();
+        }
         if (state.issueLookupError) {
           console.error(
             `gh: issue lookup failed (HTTP ${state.issueLookupError})`,
           );
           process.exitCode = 1;
-        } else output({ body: state.issueBody });
+        } else if (args.includes("--jq"))
+          output(Boolean(state.issueIsPullRequest));
+        else
+          output({
+            body: state.issueBody,
+            pull_request: state.issueIsPullRequest || undefined,
+          });
       } else if (verb.endsWith("/timeline")) {
         if (args.includes("--slurp")) output([state.timeline]);
         else
@@ -150,6 +179,16 @@ function mock() {
       const fields = arg("--json");
       if (kind === "issue") {
         if (fields === "body") return output({ body: state.issueBody });
+        if (fields === "comments") {
+          if (
+            state.calls.some(
+              ({ mode, number: issue }) =>
+                mode === "triage" && issue === number,
+            )
+          )
+            output("**Product triage** **Verdict:** accepted");
+          return;
+        }
         for (const label of number === "12"
           ? state.issueLabels
           : state.laterIssueLabels)
@@ -213,6 +252,9 @@ function mock() {
           : number === "12"
             ? "issueLabels"
             : "laterIssueLabels";
+      const blocking = kind === "pr" && arg("--add-label") === "agent:blocked";
+      if (blocking && state.clarifyOnBlockedLabel)
+        requestClarification("clarifyOnBlockedLabel");
       if (args.includes("--remove-label"))
         state[key] = state[key].filter(
           (label) => !arg("--remove-label").split(",").includes(label),
@@ -227,6 +269,7 @@ function mock() {
           state.timeline.push({
             event: "labeled",
             label: { name },
+            actor: { id: actor },
             created_at: state.comments.at(-1)?.created_at,
           });
       }
@@ -270,13 +313,10 @@ function mock() {
           delete state.editContinueOnHandoff;
           process.exitCode = 1;
         }
-        if (
-          arg("--add-label") === "agent:blocked" &&
-          state.interruptBlockedLabel
-        ) {
-          delete state.interruptBlockedLabel;
-          process.exitCode = 1;
-        }
+      }
+      if (blocking && state.interruptBlockedLabel) {
+        delete state.interruptBlockedLabel;
+        process.exitCode = 1;
       }
       return save();
     }
@@ -1012,21 +1052,41 @@ test("recovery resumes escalation when the linked issue becomes available before
   );
 });
 
-test("a confirmed missing linked issue blocks escalation and identifies the broken reference", (t) => {
+test("a spec edit before the first escalation checkpoint preserves the escalation budget", (t) => {
   const f = fixture(
     t,
-    { issueLookupError: 404, answers: [exhaustedReview] },
+    {
+      specEditBeforeCheckpoint: "Updated acceptance criteria.",
+      answers: [exhaustedReview, { mode: "resolve", push: "b" }],
+    },
     { maxRounds: 1 },
   );
   const state = f.dispatch("tick");
-  assert.deepEqual(calls(state), ["review"]);
-  assert.deepEqual(state.labels, ["agent:blocked"]);
-  assert.equal(state.notifications.length, 1);
-  assert.match(
-    state.notifications[0],
-    /could not find linked issue #12.*\/pull\/34.*\/issues\/12/,
-  );
+  assert.deepEqual(calls(state), ["review", "resolve", "review", "acceptance"]);
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+  assert.equal(escalationTickets(state).length, 0);
 });
+
+for (const [reference, issue] of [
+  ["missing issue", { issueLookupError: 404 }],
+  ["pull request", { issueIsPullRequest: true }],
+]) {
+  test(`a closing reference to a ${reference} blocks escalation with artifact links`, (t) => {
+    const f = fixture(
+      t,
+      { ...issue, answers: [exhaustedReview] },
+      { maxRounds: 1 },
+    );
+    const state = f.dispatch("tick");
+    assert.deepEqual(calls(state), ["review"]);
+    assert.deepEqual(state.labels, ["agent:blocked"]);
+    assert.equal(state.notifications.length, 1);
+    assert.match(
+      state.notifications[0],
+      /could not find linked issue #12.*\/pull\/34.*\/issues\/12/,
+    );
+  });
+}
 
 test("a transient issue lookup failure leaves escalation queued for retry", (t) => {
   const f = fixture(
@@ -1219,26 +1279,71 @@ test("a pending cap block requires a current finding, stage, and review budget",
   );
 
   await t.test(
-    "an unavailable edit timestamp postpones a cap decision until a budget reset can be read",
+    "a clarification requested during the block label write takes priority",
+    () => {
+      f.set({
+        ...interrupted,
+        clarifyOnBlockedLabel:
+          "Please confirm the scope.\n/agent clarify engineer",
+      });
+      completed(f.dispatch("wake", "pr", "34"), [
+        "clarify",
+        "review",
+        "acceptance",
+      ]);
+    },
+  );
+
+  await t.test(
+    "a restart recovers a clarification that overlapped the block label write",
+    () => {
+      f.set({
+        ...interrupted,
+        clarifyOnBlockedLabel:
+          "Please confirm the scope.\n/agent clarify engineer",
+        interruptBlockedLabel: true,
+      });
+      assert.equal(f.run("wake", "pr", "34").status, 1);
+      assert.deepEqual(f.get().labels, [
+        "agent:changes",
+        "agent:clarify",
+        "agent:blocked",
+      ]);
+      completed(f.dispatch("tick"), ["clarify", "review", "acceptance"]);
+    },
+  );
+
+  await t.test(
+    "an unavailable edit timestamp defers the PR and leaves the scheduled scan running",
     () => {
       const state = {
         ...interrupted,
         issueBody: "Edited acceptance criteria.",
         issueEditLookupFails: true,
-        answers: [{ mode: "resolve", push: "c" }],
+        laterIssueLabels: ["agent:triage"],
+        answers: [{ mode: "triage" }, { mode: "resolve", push: "c" }],
       };
       f.set(state);
-      const unavailable = f.run("wake", "pr", "34");
-      assert.equal(unavailable.status, 1);
+      const unavailable = f.run("tick");
+      assert.equal(
+        unavailable.status,
+        0,
+        unavailable.stdout + unavailable.stderr,
+      );
       assert.match(unavailable.stderr, /review budget is unavailable/);
-      assert.deepEqual(f.get(), state);
+      const deferred = f.get();
+      assert.deepEqual(deferred.labels, state.labels);
+      assert.deepEqual(deferred.comments, state.comments);
+      assert.deepEqual(deferred.laterIssueLabels, []);
+      assert.deepEqual(calls(deferred), [...calls(interrupted), "triage"]);
 
       f.set({
-        ...state,
+        ...deferred,
         issueEditLookupFails: false,
         issueEdited: interrupted.comments.at(-1).created_at,
       });
       completed(f.dispatch("wake", "pr", "34"), [
+        "triage",
         "resolve",
         "review",
         "acceptance",
