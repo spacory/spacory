@@ -1283,6 +1283,32 @@ launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
     assertContracts(f.calls()[0].args[1], "product", "clarify", [memory]);
   });
 
+  for (const [command, role, mode, extras] of [
+    [
+      "/product-agent",
+      "product",
+      "cycle",
+      [memory, issueWriting, conventions, verify],
+    ],
+    ["/engineer-agent 14", "engineer", "implement", [conventions, verify]],
+  ]) {
+    test(`${provider}: legacy ${command} selects ${mode}`, () => {
+      const f = fixture();
+      const task = `${command}\n\nExtra instructions for this run.`;
+      const r = f.run(
+        'launch_agent "$2" "$3" acceptEdits',
+        { SPACORY_AGENT_ENGINE: provider },
+        [task, f.shim],
+      );
+      assert.equal(r.status, 0, r.stderr);
+      const [call] = f.calls();
+      assert.equal(call.cli, provider);
+      const prompt = call.args[1];
+      assertContracts(prompt, role, mode, extras);
+      assert.ok(prompt.endsWith(task));
+    });
+  }
+
   for (const [role, mode, contract, damage] of [
     ["product", "cycle", "skills/product-agent/SKILL.md", "missing"],
     [
@@ -1290,6 +1316,18 @@ launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
       "implement",
       "skills/engineer-agent/references/implement.md",
       "empty",
+    ],
+    [
+      "reviewer",
+      "review",
+      "skills/engineer-agent/references/review.md",
+      "newline-only",
+    ],
+    [
+      "reviewer",
+      "review",
+      "skills/engineer-agent/references/review.md",
+      "whitespace-only",
     ],
     ["reviewer", "review", reviewer, "missing"],
     ["product", "triage", issueWriting, "missing"],
@@ -1316,6 +1354,8 @@ launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
       const file = path.join(copy, contract);
       rmSync(file);
       if (damage === "empty") writeFileSync(file, "");
+      if (damage === "newline-only") writeFileSync(file, "\n");
+      if (damage === "whitespace-only") writeFileSync(file, " \t\r\n");
       if (damage === "directory") mkdirSync(file);
       const r = launch(
         f,

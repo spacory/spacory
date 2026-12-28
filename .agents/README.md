@@ -356,9 +356,11 @@ providers pick up Markdown changes on the next launch.
 Headless selection resolves files relative to the launcher checkout, including
 when the runner operates in an isolated worktree. The mapping includes the
 selected reference, the role file, and the shared or ancillary contracts that
-mode needs. Unknown role/mode pairs and missing, empty, or unreadable contracts
+mode needs. Unknown role/mode pairs and missing, blank, or unreadable contracts
 fail before either provider starts. Legacy callers can select a contract with
 an explicit `/product-agent <mode>` or `/engineer-agent <mode>` first line.
+`/product-agent` defaults to cycle, and `/engineer-agent <issue-number>`
+defaults to implement.
 The Product runner still accepts a free-text focus for its default cycle.
 
 The Claude-only `/ship` skill lives in `.claude/skills/ship/`. Run

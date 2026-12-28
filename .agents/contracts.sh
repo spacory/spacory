@@ -32,15 +32,21 @@ _spacory_contract_files() {
 }
 
 _spacory_prepare_contract() {
-  local role="$SPACORY_AGENT_ROLE" mode="$SPACORY_AGENT_MODE" command ignored
+  local role="$SPACORY_AGENT_ROLE" mode="$SPACORY_AGENT_MODE" command rest
   local files file source text
   if [ -z "$role" ]; then
     # Legacy callers can select a contract with a /role-agent first line.
-    read -r command mode ignored <<< "${1%%$'\n'*}"
+    read -r command mode rest <<< "${1%%$'\n'*}"
     case "$command:$mode" in
+      /product-agent:) role=product; mode=cycle ;;
       /product-agent:*) role=product ;;
       /engineer-agent:review) role=reviewer ;;
-      /engineer-agent:*) role=engineer ;;
+      /engineer-agent:*)
+        role=engineer
+        if [[ -z "$rest" && "$mode" =~ ^[0-9]+$ ]]; then
+          mode=implement
+        fi
+        ;;
       *) [ "$(spacory_engine)" != claude ] || return 0 ;;
     esac
   fi
@@ -59,6 +65,10 @@ _spacory_prepare_contract() {
       _spacory_config_error "cannot read canonical contract: .agents/$file"
       return 1
     }
+    if [[ "$text" != *[![:space:]]* ]]; then
+      _spacory_config_error "blank canonical contract: .agents/$file"
+      return 1
+    fi
     _SPACORY_AGENT_CONTRACT+=$'\n\n'"BEGIN .agents/$file"$'\n'"$text"$'\n'"END .agents/$file"
   done <<< "$files"
   SPACORY_AGENT_RESULT_ROLE="$role"
