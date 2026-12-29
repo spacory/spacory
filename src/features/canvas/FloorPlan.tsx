@@ -1,6 +1,8 @@
 import {
   type Fixture,
+  type Item,
   isFixtureType,
+  isOpeningType,
   isWallFixture,
   type Outline,
   type PlanLabel,
@@ -152,7 +154,7 @@ import { WallResizePreview } from "./WallResizePreview";
 import { WallsLayer } from "./WallsLayer";
 
 type Opening = {
-  type: "window" | "door";
+  type: Item["type"];
   host: Wall;
   startOffset: number;
   currentOffset: number;
@@ -1467,7 +1469,7 @@ export function FloorPlan() {
       return;
     }
 
-    if (tool === "window" || tool === "door") {
+    if (isOpeningType(tool)) {
       const near = findNearestWall(world, plan.walls, 30); // 30 units tolerance
       if (!near) return; // click ignored if not near any wall
       const startOffset =
@@ -1625,8 +1627,7 @@ export function FloorPlan() {
     if (
       e.buttons === 1 &&
       previous &&
-      ((tool === "wall" && drawingWall) ||
-        ((tool === "window" || tool === "door") && opening))
+      ((tool === "wall" && drawingWall) || (isOpeningType(tool) && opening))
     ) {
       setDragging(true);
     }
@@ -1685,7 +1686,7 @@ export function FloorPlan() {
     }
 
     // update preview for openings
-    if (opening && (tool === "window" || tool === "door")) {
+    if (opening && isOpeningType(tool)) {
       const near = findNearestWall(world, plan.walls, 30);
       if (near?.wall !== opening.host) return;
       const next =
@@ -1850,7 +1851,7 @@ export function FloorPlan() {
     // `dragging`, so it falls through to the click-click path (opening stays
     // "started" for a second click). `currentOffset` already tracks the live
     // preview on the starting wall, so the created opening matches the preview.
-    if (dragging && (tool === "window" || tool === "door")) {
+    if (dragging && isOpeningType(tool)) {
       if (opening) {
         const placement = openingPlacementFromOffsets(
           opening.startOffset,

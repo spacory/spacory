@@ -84,6 +84,27 @@ describe("buildExportSvg", () => {
     expect(markup).toContain("<circle");
   });
 
+  it("paints a clear passage across the current faces of a thick partition", () => {
+    const partition = wall(200, 0, 200, 300, 30, "partition");
+    const { markup } = buildExportSvg(
+      planOf(
+        [partition],
+        [
+          {
+            id: "passage",
+            type: "passage",
+            wallAttach: { wallId: partition.id, offset: 80, length: 120 },
+            thickness: 18,
+            props: {},
+          },
+        ],
+      ),
+    );
+    expect(markup).toContain(
+      `<g data-layer="items"><rect x="140" y="121" width="120" height="38" transform="rotate(90, 200, 140)" fill="${EXPORT_BACKGROUND}" /></g>`,
+    );
+  });
+
   it("draws and frames a wall-backed basin beyond the angled wall footprint", () => {
     const { markup, width, height } = buildExportSvg({
       ...planOf([wall(0, 0, 100, 100)]),

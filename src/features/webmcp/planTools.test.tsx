@@ -664,6 +664,61 @@ const openingCommands = [
   ["remove_opening", { openingId: "window" }],
 ] as const;
 
+it("creates, resizes and removes a passage through the registered opening tools", () => {
+  const { registered } = installBrowserContext();
+  const host = { ...wall, id: "host" };
+  useApp.getState().loadPlan({ ...createInitialPlan(), walls: [host] });
+  render(<App />);
+  const read = () =>
+    registered.get("get_plan")!.execute({}) as {
+      plan: Plan;
+      planVersion: string;
+    };
+  const edit = (tool: string, input: Record<string, unknown>) => {
+    const { planVersion } = read();
+    let result: unknown;
+    act(() => {
+      result = registered.get(tool)!.execute({ ...input, planVersion });
+    });
+    return result;
+  };
+  const added = edit("add_opening", {
+    type: "passage",
+    wallId: host.id,
+    offset: 80,
+    width: 120,
+  });
+  const [passage] = read().plan.items;
+  expect(passage).toMatchObject({
+    type: "passage",
+    wallAttach: { wallId: host.id, offset: 80, length: 120 },
+    props: {},
+  });
+  expect(added).toMatchObject({
+    ok: true,
+    wallChanges: { openings: { created: [passage] } },
+  });
+
+  const openingId = passage.id;
+  expect(edit("update_opening", { openingId, hingeEdge: "end" })).toMatchObject(
+    {
+      ok: false,
+      error: expect.stringContaining("only to doors"),
+    },
+  );
+  expect(edit("update_opening", { openingId, width: 360 })).toMatchObject({
+    ok: true,
+  });
+  expect(read().plan.items).toEqual([
+    { ...passage, wallAttach: { wallId: host.id, offset: 40, length: 360 } },
+  ]);
+  expect(edit("remove_opening", { openingId })).toMatchObject({
+    ok: true,
+    wallChanges: { openings: { removedIds: [openingId] } },
+  });
+  expect(read().plan).toMatchObject({ walls: [host], items: [] });
+});
+
 it.each(
   openingCommands,
 )("%s rejects loss of an unrelated door before committing", (tool, input) => {

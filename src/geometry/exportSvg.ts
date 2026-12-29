@@ -1,4 +1,4 @@
-import { isDoor, type Plan, type Point } from "@app/schema";
+import type { Plan, Point } from "@app/schema";
 import { getPlanBounds } from "./bounds";
 import {
   CABINET_STROKE_WIDTH,
@@ -16,6 +16,7 @@ import {
   DOOR_HINGE_RADIUS,
   getDoorArcPath,
   getDoorGeometry,
+  getPassageRect,
   getWindowGeometry,
 } from "./itemGeometry";
 import { computeWallGeometry, polygonToPoints } from "./junction";
@@ -162,7 +163,12 @@ export function buildExportSvg(
       const wall = wallsById.get(item.wallAttach.wallId);
       if (!wall) return "";
 
-      if (!isDoor(item)) {
+      if (item.type === "passage") {
+        const rect = getPassageRect(item, wall);
+        return `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" transform="rotate(${rect.angleDeg}, ${rect.cx}, ${rect.cy})" fill="${EXPORT_BACKGROUND}" />`;
+      }
+
+      if (item.type === "window") {
         const { rect, midline } = getWindowGeometry(item, wall);
         return (
           `<g transform="rotate(${rect.angleDeg}, ${rect.cx}, ${rect.cy})">` +

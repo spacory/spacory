@@ -32,6 +32,10 @@ const CabinetIcon = createLucideIcon("Cabinet", [
   ["path", { d: "M12 4.5v15M9 10.5v3M15 10.5v3", key: "divider-and-handles" }],
 ]);
 
+const PassageIcon = createLucideIcon("Passage", [
+  ["path", { d: "M3 9h5v6H3M21 9h-5v6h5", key: "wall-ends" }],
+]);
+
 type ToolFamily = [DrawingTool, ...DrawingTool[]];
 
 const structureTools: ToolFamily = [
@@ -43,6 +47,7 @@ const structureTools: ToolFamily = [
 const openingTools: ToolFamily = [
   { tool: "door", label: "Door", icon: DoorOpen },
   { tool: "window", label: "Window", icon: Grid2x2 },
+  { tool: "passage", label: "Passage", icon: PassageIcon },
 ];
 
 const fixtureTools: ToolFamily = [

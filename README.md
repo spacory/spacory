@@ -21,7 +21,7 @@ connected room structures.
   new tab.
 
 - **Drawing tools** — open **Structure** for Wall, Outline, and Stairs,
-  **Openings** for Door and Window, or **Fixtures** for Sink, Cabinets, Toilet,
+  **Openings** for Door, Window and Passage, or **Fixtures** for Sink, Cabinets, Toilet,
   Shower, Cooktop, and Electrical unit.
   The icon next to each menu activates its last-chosen tool.
 - 🧱 **Walls** — click-to-chain or drag to draw, with grid snapping and
@@ -80,10 +80,12 @@ connected room structures.
   it in two, so mid-span T-junctions really connect and move like any other
   junction — and removing or detaching that wall merges the two segments back
   into one
-- 🚪 **Openings** — place doors and windows along a wall by click-click or by
-  dragging; toggle a door's hinge edge and swing side. Openings follow their
-  wall as it moves and resizes. Blocked edits show recovery steps by **Width**
-  or below the drawing tools if the field is closed or placement was blocked.
+- 🚪 **Openings** — place doors, windows, and open passages along a wall by
+  clicking both ends or dragging. Select an opening to edit its **Width**.
+  A passage shows a clear gap in the editor and SVG and PNG exports. Doors
+  have hinge and swing controls. Openings follow their wall as it moves and
+  resizes. Blocked edits show recovery steps by **Width** or below the drawing
+  tools if the field is closed or placement was blocked.
 - 🚰 **Fixtures** — place a **Sink** (60 × 60 cm), **Toilet**, or **Shower**
   against a wall face. A **Sink**, **Cooktop**, or **Electrical unit**
   snaps inside a cabinet run or island that fits it. Slide along the run to
@@ -106,7 +108,7 @@ connected room structures.
   blank to clear the name. New names can use up to 80 characters. An invalid draft
   stays in the field so you can shorten it. Labels on the canvas and in SVG and
   PNG exports wrap or abbreviate to fit, and the editor keeps the full name.
-  Areas are measured to wall centrelines, and doors and windows preserve enclosure.
+  Areas are measured to wall centrelines, and openings preserve enclosure.
 - 🏷️ **Plan labels** — choose **Label** in the drawing tools, click or tap anywhere
   indoors or outdoors, and type in place. Press Enter to save or tap another
   canvas point to save and place the next label. Choose **Select** to finish.

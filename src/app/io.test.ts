@@ -10,6 +10,7 @@ import {
   createInitialPlan,
   type DoorItem,
   type Fixture,
+  type PassageItem,
   type Plan,
   type StairFlight,
   type WindowItem,
@@ -379,6 +380,18 @@ describe("serializePlan / parsePlan round-trip", () => {
     expect(door.props).toEqual({ hingeEdge: "end", swingSide: "inside" });
   });
 
+  it("round-trips an open passage alongside existing doors and windows", () => {
+    const passage: PassageItem = {
+      id: "passage",
+      type: "passage",
+      thickness: 18,
+      wallAttach: { wallId: "wall_1", offset: 140, length: 120 },
+      props: {},
+    };
+    const items = [...plan.items, passage];
+    expect(parsePlan(serializePlan({ ...plan, items })).items).toEqual(items);
+  });
+
   it("preserves ordered custom names and anchors even in an open plan", () => {
     const roomNames = [
       { anchor: { x: 120.5, y: -40 }, name: "  Cuisine & 茶室 <🏠>  " },
@@ -530,7 +543,7 @@ describe("parsePlan validation errors", () => {
         },
       ],
     });
-    expectError(text, /must be "door" or "window"/i);
+    expectError(text, /must be "door", "window" or "passage"/i);
   });
 });
 

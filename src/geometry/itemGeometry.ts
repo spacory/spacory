@@ -2,6 +2,8 @@ import {
   type DoorItem,
   type Item,
   isDoor,
+  isOpeningType,
+  type PassageItem,
   type Point,
   type Wall,
   type WallAttachment,
@@ -9,6 +11,7 @@ import {
   type WindowItem,
 } from "@app/schema";
 import { pointsEqual } from "./connectivity";
+import { OPENING_PAINT_PADDING } from "./opening";
 import {
   getPointOnWall,
   getWallAngle,
@@ -82,6 +85,16 @@ export function getWindowGeometry(
       y2: rect.cy,
     },
   };
+}
+
+export function getPassageRect(item: PassageItem, wall: Wall): OpeningRect {
+  const { offset, length } = item.wallAttach;
+  return openingRect(
+    wall,
+    offset,
+    length,
+    wall.thickness + OPENING_PAINT_PADDING,
+  );
 }
 
 export function getDoorGeometry(item: DoorItem, wall: Wall): DoorGeometry {
@@ -280,7 +293,7 @@ export function reconcileItemsToWalls<T extends WallMountedObject>(
   for (const item of items) {
     const wall = wallsById.get(item.wallAttach.wallId);
     if (!wall) {
-      if (item.type === "door" || item.type === "window") result.push(item);
+      if (isOpeningType(item.type)) result.push(item);
       continue;
     }
     const wallLength = getWallLength(wall);

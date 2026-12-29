@@ -1,6 +1,6 @@
 import { type DoorProps, type Item, isDoor } from "@app/schema";
 
-/** Smallest width (cm) a newly created opening (door/window) may span. */
+/** Smallest width (cm) a newly created opening may span. */
 export const MIN_OPENING_WIDTH = 5;
 
 /** Paint past both faces of the host wall so the opening covers the wall. */

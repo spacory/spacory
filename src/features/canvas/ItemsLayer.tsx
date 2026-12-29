@@ -1,9 +1,9 @@
-import { isDoor } from "@app/schema";
 import { useApp } from "@app/store";
 import {
   DOOR_HINGE_RADIUS,
   getDoorArcPath,
   getDoorGeometry,
+  getPassageRect,
   getWindowGeometry,
 } from "@geometry/itemGeometry";
 
@@ -17,7 +17,22 @@ export function ItemsLayer() {
         const wall = wallsById.get(item.wallAttach.wallId);
         if (!wall) return null;
 
-        if (!isDoor(item)) {
+        if (item.type === "passage") {
+          const rect = getPassageRect(item, wall);
+          return (
+            <rect
+              key={item.id}
+              x={rect.x}
+              y={rect.y}
+              width={rect.width}
+              height={rect.height}
+              transform={`rotate(${rect.angleDeg}, ${rect.cx}, ${rect.cy})`}
+              fill="var(--sp-bg)"
+            />
+          );
+        }
+
+        if (item.type === "window") {
           const { rect, midline } = getWindowGeometry(item, wall);
           return (
             <g key={item.id}>

@@ -146,8 +146,7 @@ export type Tool =
   | "outline"
   | "stairs"
   | "cabinets"
-  | "window"
-  | "door"
+  | Item["type"]
   | "label"
   | "pan"
   | FixtureType;
@@ -671,7 +670,7 @@ function resolveOpening(plan: Plan, id: string): EditResult<{ opening: Item }> {
     ? { ok: true, opening }
     : {
         ok: false,
-        error: "Read the plan and use an existing door or window ID.",
+        error: "Read the plan and use an existing opening ID.",
       };
 }
 
@@ -708,7 +707,7 @@ function prepareOpeningCommit(
     return {
       ok: false,
       error:
-        "This edit would remove another door, window or fixture at a wall junction. Shorten the affected opening or fixture so it fits on one wall segment, or move the junction, then retry.",
+        "This edit would remove another door, window, passage or fixture at a wall junction. Shorten the affected opening or fixture so it fits on one wall segment, or move the junction, then retry.",
     };
   return { ok: true, prepared };
 }
@@ -1228,7 +1227,7 @@ function translateCabinetGroupMounts(
 
   const paintedWalls = paintedWallPolygons(computeWallGeometry(walls));
   for (const object of byOriginal.values()) {
-    if (object.type === "door" || object.type === "window") continue;
+    if (!("depth" in object)) continue;
     const conflict = fixtureConflict(next, object, paintedWalls);
     if (conflict) return { plan, delta: { x: 0, y: 0 }, conflict };
   }

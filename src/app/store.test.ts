@@ -1,6 +1,7 @@
 import {
   type DoorItem,
   type Fixture,
+  type Item,
   isWallFixture,
   type Plan,
   type Wall,
@@ -531,18 +532,28 @@ describe("setSelectedWallLength", () => {
     expect(walls[0].a.x).toBe({ center: -50, a: 0, b: -100 }[anchor]);
   });
 
-  it("clamps an opening after shrink and removes it only when it cannot fit", () => {
-    const door: DoorItem = {
-      id: "d1",
+  it.each<Item>([
+    {
+      id: "opening",
       type: "door",
       thickness: 10,
       wallAttach: { wallId: "w1", offset: 15, length: 80 },
       props: { hingeEdge: "start", swingSide: "outside" },
-    };
-    useApp.getState().loadPlan(planWith([wall("w1", 0, 0, 400, 0)], [door]));
+    },
+    {
+      id: "opening",
+      type: "passage",
+      thickness: 18,
+      wallAttach: { wallId: "w1", offset: 15, length: 80 },
+      props: {},
+    },
+  ])("clamps a $type after shrink and removes it when it cannot fit", (item) => {
+    useApp.getState().loadPlan(planWith([wall("w1", 0, 0, 400, 0)], [item]));
     useApp.setState({ selectedWalls: new Set(["w1"]) });
     useApp.getState().setSelectedWallLength(200);
-    expect(useApp.getState().plan.items[0].wallAttach.offset).toBe(0);
+    expect(useApp.getState().plan.items).toEqual([
+      { ...item, wallAttach: { ...item.wallAttach, offset: 0 } },
+    ]);
     useApp.getState().setSelectedWallLength(79);
     expect(useApp.getState().plan.items).toEqual([]);
   });

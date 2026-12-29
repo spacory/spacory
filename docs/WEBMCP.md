@@ -82,7 +82,8 @@ wall segments may merge. Both tools return `wallChanges.walls`,
 `updated`, and `removedIds`, reflecting the committed geometry after any
 weld, split, or merge. Use these resulting IDs for the next edit.
 
-Draw continuous walls and partitions before placing doors or windows. An
+Draw continuous walls and partitions before placing openings. The supported
+types are `door`, `window`, and `passage`. A passage draws a clear gap. Each
 opening attaches to one existing wall segment and preserves the room boundary.
 After walls split at a junction, use the resulting segment ID and measure the
 offset from that segment's endpoint `a` toward `b`. Both the offset and width

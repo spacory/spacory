@@ -5,6 +5,13 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 
 ---
 
+## Render open passages from the host wall thickness
+
+A passage is a wall attachment. The canvas and image exports paint its span
+with the background color, using the current host thickness so the gap stays
+clear after a thickness edit. Room detection continues to use the wall
+centerline.
+
 ## Clear wall and opening drafts on tool changes
 
 Switching tools discards an unfinished wall segment or opening and clears
