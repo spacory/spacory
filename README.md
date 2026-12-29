@@ -82,8 +82,9 @@ connected room structures.
   into one
 - 🚪 **Openings** — place doors, windows, and open passages along a wall by
   clicking both ends or dragging. Select an opening to edit its **Width**.
-  A passage shows a clear gap in the editor and SVG and PNG exports. Doors
-  have hinge and swing controls. Openings follow their wall as it moves and
+  A passage shows a clear gap in the editor and SVG and PNG exports. Click the
+  clear part of the gap to select a passage that overlaps a door or window.
+  Doors have hinge and swing controls. Openings follow their wall as it moves and
   resizes. Blocked edits show recovery steps by **Width** or below the drawing
   tools if the field is closed or placement was blocked.
 - 🚰 **Fixtures** — place a **Sink** (60 × 60 cm), **Toilet**, or **Shower**

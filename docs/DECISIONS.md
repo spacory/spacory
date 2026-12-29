@@ -10,7 +10,13 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 A passage is a wall attachment. The canvas and image exports mask only the
 host wall polygon so the adjoining walls and junction fills stay intact.
 The cutout, hit area, and selection outline use the current host thickness.
-Room detection continues to use the wall centerline.
+Room detection continues to use the wall centerline. Doors and windows paint
+above passages and take priority when clicking an overlap.
+
+A passage anywhere in the undo timeline moves autosaves to keys reserved for
+passage-capable editors. Preview and live drafts use separate keys. A passage
+draft found in the old shared slot is copied to preview recovery storage before
+the shared slot is cleared, so an existing live draft can load safely.
 
 ## Clear wall and opening drafts on tool changes
 

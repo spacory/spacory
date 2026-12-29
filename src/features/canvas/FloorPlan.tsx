@@ -1306,12 +1306,19 @@ export function FloorPlan() {
       }
 
       // A direct selection highlight sits above the opening geometry.
+      const hitsOpening = (item: Item) => {
+        const wall = wallsById.get(item.wallAttach.wallId);
+        return wall && hitItem(world, item, wall);
+      };
+      // Doors and windows paint above the passage cutouts in the wall layer.
       const hitI =
         !hitHighlight &&
-        plan.items.findLast((i) => {
-          const w = plan.walls.find((w) => w.id === i.wallAttach.wallId);
-          return w ? hitItem(world, i, w, 6) : false;
-        });
+        (plan.items.findLast(
+          (item) => item.type !== "passage" && hitsOpening(item),
+        ) ??
+          plan.items.findLast(
+            (item) => item.type === "passage" && hitsOpening(item),
+          ));
       if (hitI) {
         if (!selectedItems.has(hitI.id) || !selectedCabinets.size)
           selectItem(hitI.id, additive);

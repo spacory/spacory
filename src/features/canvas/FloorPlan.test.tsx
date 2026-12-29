@@ -331,6 +331,41 @@ describe("FloorPlan touch gestures", () => {
     expect(items()).toEqual([resized]);
   });
 
+  it("selects a window drawn over a passage and can still select the clear span", () => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    plan.items = [
+      {
+        id: "window",
+        type: "window",
+        thickness: 18,
+        wallAttach: { wallId: "host", offset: 140, length: 80 },
+        props: {},
+      },
+    ];
+    setupEditor({ plan, tool: "select" });
+    fireEvent.click(openToolMenu("Openings", "Passage"));
+    down(1, 80, 100);
+    up(1, 80, 100);
+    down(1, 300, 100);
+    up(1, 300, 100);
+    const [, passage] = useApp.getState().plan.items;
+    expect(passage.type).toBe("passage");
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    const width = () =>
+      screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" }).value;
+    down(1, 180, 100);
+    up(1, 180, 100);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["window"]));
+    expect(width()).toBe("80");
+
+    down(1, 260, 100);
+    up(1, 260, 100);
+    expect(useApp.getState().selectedItems).toEqual(new Set([passage.id]));
+    expect(width()).toBe("220");
+  });
+
   it.each([
     "two clicks",
     "drag",
