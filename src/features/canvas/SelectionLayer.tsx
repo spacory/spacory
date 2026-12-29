@@ -1,7 +1,7 @@
 import type { Outline } from "@app/schema";
 import { useApp } from "@app/store";
+import { getOpeningRect } from "@geometry/itemGeometry";
 import { computeWallGeometry, polygonToPoints } from "@geometry/junction";
-import { getPointOnWall, getWallAngle } from "@geometry/wall";
 import { useMemo } from "react";
 import { OutlineStroke } from "./OutlinesLayer";
 
@@ -42,17 +42,18 @@ export function SelectionLayer({
         if (!selI.has(i.id)) return null;
         const wall = plan.walls.find((w) => w.id === i.wallAttach.wallId);
         if (!wall) return null;
-        const angle = getWallAngle(wall);
-        const mid = i.wallAttach.offset + i.wallAttach.length / 2;
-        const c = getPointOnWall(wall, mid);
+        const { x, y, width, height, angleDeg, cx, cy } = getOpeningRect(
+          i,
+          wall,
+        );
         return (
           <rect
             key={`si-${i.id}`}
-            x={c.x - i.wallAttach.length / 2}
-            y={c.y - i.thickness / 2}
-            width={i.wallAttach.length}
-            height={i.thickness}
-            transform={`rotate(${(angle * 180) / Math.PI}, ${c.x}, ${c.y})`}
+            x={x}
+            y={y}
+            width={width}
+            height={height}
+            transform={`rotate(${angleDeg}, ${cx}, ${cy})`}
             fill="none"
             stroke="var(--sp-accent)"
             strokeWidth={4}

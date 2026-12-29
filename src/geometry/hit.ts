@@ -1,5 +1,6 @@
 import type { Item, Point, Wall } from "@app/schema";
-import { getPointOnWall, getWallAngle } from "./wall";
+import { getOpeningRect } from "./itemGeometry";
+import { getWallAngle } from "./wall";
 
 export function nearestPointOnSegment(p: Point, a: Point, b: Point): Point {
   const vx = b.x - a.x;
@@ -33,16 +34,15 @@ export function hitItem(p: Point, item: Item, wall: Wall, tolerance = 6) {
   const cos = Math.cos(-angle),
     sin = Math.sin(-angle);
 
-  const centerOffset = item.wallAttach.offset + item.wallAttach.length / 2;
-  const c = getPointOnWall(wall, centerOffset);
+  const { cx, cy, width, height } = getOpeningRect(item, wall);
 
   // translate to rect center, then rotate inverse
-  const dx = p.x - c.x,
-    dy = p.y - c.y;
+  const dx = p.x - cx,
+    dy = p.y - cy;
   const lx = dx * cos - dy * sin;
   const ly = dx * sin + dy * cos;
 
-  const hw = item.wallAttach.length / 2 + tolerance;
-  const hh = item.thickness / 2 + tolerance;
+  const hw = width / 2 + tolerance;
+  const hh = height / 2 + tolerance;
   return Math.abs(lx) <= hw && Math.abs(ly) <= hh;
 }

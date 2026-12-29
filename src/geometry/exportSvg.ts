@@ -16,7 +16,7 @@ import {
   DOOR_HINGE_RADIUS,
   getDoorArcPath,
   getDoorGeometry,
-  getPassageRect,
+  getPassageMasks,
   getWindowGeometry,
 } from "./itemGeometry";
 import { computeWallGeometry, polygonToPoints } from "./junction";
@@ -112,6 +112,7 @@ export function buildExportSvg(
   const { walls: wallPolys, junctions } = computeWallGeometry(plan.walls);
   const paintedWalls = [...wallPolys.values(), ...junctions];
   const wallsById = new Map(plan.walls.map((w) => [w.id, w]));
+  const passageMasks = getPassageMasks(plan.items, wallsById, wallPolys);
 
   const outlineShapes = plan.outdoorOutlines
     ?.map(({ closed, points }) => {
@@ -144,10 +145,26 @@ export function buildExportSvg(
     .join("");
 
   const wallShapes = plan.walls
-    .map((w) => {
+    .map((w, index) => {
       const quad = wallPolys.get(w.id);
       if (!quad) return "";
-      return `<polygon points="${polygonToPoints(quad)}" fill="${EXPORT_WALL_COLOR}" />`;
+      const polygon = `<polygon points="${polygonToPoints(quad)}" fill="${EXPORT_WALL_COLOR}"`;
+      const mask = passageMasks.get(w.id);
+      if (!mask) return `${polygon} />`;
+      const id = `passage-${index}`;
+      const { x, y, width, height } = mask.bounds;
+      const bounds = `x="${x}" y="${y}" width="${width}" height="${height}"`;
+      const cutouts = mask.cutouts
+        .map(
+          ({ rect }) =>
+            `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" transform="rotate(${rect.angleDeg}, ${rect.cx}, ${rect.cy})" fill="black" />`,
+        )
+        .join("");
+      return (
+        `<defs><mask id="${id}" maskUnits="userSpaceOnUse" ${bounds}>` +
+        `<rect ${bounds} fill="white" />${cutouts}</mask></defs>` +
+        `${polygon} mask="url(#${id})" />`
+      );
     })
     .join("");
 
@@ -160,13 +177,9 @@ export function buildExportSvg(
 
   const itemShapes = plan.items
     .map((item) => {
+      if (item.type === "passage") return "";
       const wall = wallsById.get(item.wallAttach.wallId);
       if (!wall) return "";
-
-      if (item.type === "passage") {
-        const rect = getPassageRect(item, wall);
-        return `<rect x="${rect.x}" y="${rect.y}" width="${rect.width}" height="${rect.height}" transform="rotate(${rect.angleDeg}, ${rect.cx}, ${rect.cy})" fill="${EXPORT_BACKGROUND}" />`;
-      }
 
       if (item.type === "window") {
         const { rect, midline } = getWindowGeometry(item, wall);

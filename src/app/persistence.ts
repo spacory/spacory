@@ -64,47 +64,52 @@ function asPatchList(value: unknown): Operation[][] {
     : [];
 }
 
-function hasLiveFixtures(plan: Pick<Plan, "fixtures"> | null): boolean {
+type ShareableContent = Pick<Plan, "fixtures" | "items">;
+
+function hasLiveContent(plan: ShareableContent | null): boolean {
   if (!plan || typeof plan !== "object") return false;
-  const { fixtures } = plan;
+  const { fixtures, items } = plan;
   return (
-    fixtures === undefined ||
-    (Array.isArray(fixtures) &&
-      fixtures.every(
-        (fixture) =>
-          fixture?.type === "sink" &&
-          "wallAttach" in fixture &&
-          typeof fixture.wallAttach?.wallId === "string",
-      ))
+    Array.isArray(items) &&
+    items.every((item) => item?.type === "door" || item?.type === "window") &&
+    (fixtures === undefined ||
+      (Array.isArray(fixtures) &&
+        fixtures.every(
+          (fixture) =>
+            fixture?.type === "sink" &&
+            "wallAttach" in fixture &&
+            typeof fixture.wallAttach?.wallId === "string",
+        )))
   );
 }
 
-function touchesFixtures(path: unknown): boolean {
+function touchesShareableContent(path: unknown): boolean {
   return (
     path === "" ||
-    path === "/fixtures" ||
-    (typeof path === "string" && path.startsWith("/fixtures/"))
+    (typeof path === "string" && /^\/(items|fixtures)(\/|$)/.test(path))
   );
 }
 
 function canShareHistory({ present, past, future }: History): boolean {
-  if (!hasLiveFixtures(present)) return false;
+  if (!hasLiveContent(present)) return false;
 
-  // Replay only the fixture subtree. Whole-document patches still take effect,
-  // and a width/type/mount change is checked together with the rest of its step.
+  // Replay the opening and fixture subtrees, including whole-document patches.
+  // Check each step after all its operations have been applied.
   return [past, future].every((stack) => {
-    let plan: Pick<Plan, "fixtures"> =
-      present.fixtures === undefined ? {} : { fixtures: present.fixtures };
+    let plan: ShareableContent =
+      present.fixtures === undefined
+        ? { items: present.items }
+        : { items: present.items, fixtures: present.fixtures };
     try {
       for (let i = stack.length - 1; i >= 0; i--) {
         const patches = stack[i].filter(
           (op) =>
-            touchesFixtures(op?.path) ||
-            (op && "from" in op && touchesFixtures(op.from)),
+            touchesShareableContent(op?.path) ||
+            (op && "from" in op && touchesShareableContent(op.from)),
         );
         if (!patches.length) continue;
         plan = applyPatch(plan, patches, true, false).newDocument;
-        if (!hasLiveFixtures(plan)) return false;
+        if (!hasLiveContent(plan)) return false;
       }
     } catch {
       return false;
@@ -287,7 +292,7 @@ export function savePersistedHistory(history: History): void {
   const preview = isPreviewEditor();
   const isolatedKey = fixtureHistoryKey(preview);
   const isolated = readHistoryEnvelope(storage, isolatedKey);
-  // After a preview branches off, keep its edits separate even if its fixture
+  // After a preview branches off, keep its edits separate even if its
   // history later becomes compatible. The live editor may have since advanced.
   const share = !(preview && isolated) && canShareHistory(history);
   const key = share ? HISTORY_STORAGE_KEY : isolatedKey;

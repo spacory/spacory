@@ -3,7 +3,6 @@ import {
   type Item,
   isDoor,
   isOpeningType,
-  type PassageItem,
   type Point,
   type Wall,
   type WallAttachment,
@@ -11,6 +10,7 @@ import {
   type WindowItem,
 } from "@app/schema";
 import { pointsEqual } from "./connectivity";
+import type { WallGeometry } from "./junction";
 import { OPENING_PAINT_PADDING } from "./opening";
 import {
   getPointOnWall,
@@ -51,12 +51,12 @@ export interface DoorGeometry {
 
 export const DOOR_HINGE_RADIUS = 3;
 
-function openingRect(
-  wall: Wall,
-  offset: number,
-  length: number,
-  thickness: number,
-): OpeningRect {
+export function getOpeningRect(item: Item, wall: Wall): OpeningRect {
+  const { offset, length } = item.wallAttach;
+  const thickness =
+    item.type === "passage"
+      ? wall.thickness + OPENING_PAINT_PADDING
+      : item.thickness;
   const angle = getWallAngle(wall);
   const c = getPointOnWall(wall, offset + length / 2);
   return {
@@ -74,32 +74,62 @@ export function getWindowGeometry(
   item: WindowItem,
   wall: Wall,
 ): WindowGeometry {
-  const { offset, length } = item.wallAttach;
-  const rect = openingRect(wall, offset, length, item.thickness);
+  const rect = getOpeningRect(item, wall);
   return {
     rect,
     midline: {
-      x1: rect.cx - length / 2,
+      x1: rect.x,
       y1: rect.cy,
-      x2: rect.cx + length / 2,
+      x2: rect.cx + rect.width / 2,
       y2: rect.cy,
     },
   };
 }
 
-export function getPassageRect(item: PassageItem, wall: Wall): OpeningRect {
-  const { offset, length } = item.wallAttach;
-  return openingRect(
-    wall,
-    offset,
-    length,
-    wall.thickness + OPENING_PAINT_PADDING,
-  );
+export function getPassageMasks(
+  items: Item[],
+  wallsById: ReadonlyMap<string, Wall>,
+  polygons: WallGeometry["walls"],
+) {
+  const masks = new Map<
+    string,
+    {
+      bounds: { x: number; y: number; width: number; height: number };
+      cutouts: { id: string; rect: OpeningRect }[];
+    }
+  >();
+  for (const item of items) {
+    if (item.type !== "passage") continue;
+    const { wallId } = item.wallAttach;
+    const wall = wallsById.get(wallId);
+    const polygon = polygons.get(wallId);
+    if (!wall || !polygon) continue;
+    let mask = masks.get(wallId);
+    if (!mask) {
+      const xs = polygon.map((p) => p.x);
+      const ys = polygon.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      // Extend the opaque rectangle past the quad to preserve its antialiasing.
+      mask = {
+        bounds: {
+          x: minX - 1,
+          y: minY - 1,
+          width: Math.max(...xs) - minX + 2,
+          height: Math.max(...ys) - minY + 2,
+        },
+        cutouts: [],
+      };
+      masks.set(wallId, mask);
+    }
+    mask.cutouts.push({ id: item.id, rect: getOpeningRect(item, wall) });
+  }
+  return masks;
 }
 
 export function getDoorGeometry(item: DoorItem, wall: Wall): DoorGeometry {
-  const { offset, length } = item.wallAttach;
-  const rect = openingRect(wall, offset, length, item.thickness);
+  const { length } = item.wallAttach;
+  const rect = getOpeningRect(item, wall);
   const dir = getWallDirection(wall);
   const n = { x: -dir.y, y: dir.x };
 

@@ -12,6 +12,7 @@ import {
 import {
   createInitialPlan,
   type FreeFixture,
+  type PassageItem,
   type Plan,
   type Staircase,
   type StairFlight,
@@ -135,6 +136,47 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     savePersistedHistory(createHistory(reloaded.present));
     expect(localStorage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
     expect(loadPersistedHistory()?.future).toEqual([]);
+  });
+
+  it.each([
+    "current plan",
+    "undo",
+    "redo",
+  ])("keeps a preview passage in the %s out of the live save", (location) => {
+    const shared = sampleHistory();
+    savePersistedHistory(shared);
+    const liveSave = localStorage.getItem(HISTORY_STORAGE_KEY);
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const passage: PassageItem = {
+      id: "passage",
+      type: "passage",
+      thickness: 18,
+      wallAttach: { wallId: "w1", offset: 10, length: 60 },
+      props: {},
+    };
+    const placed = commit(shared, { ...shared.present, items: [passage] });
+    const history =
+      location === "undo"
+        ? commit(placed, shared.present)
+        : location === "redo"
+          ? undo(placed)
+          : placed;
+    savePersistedHistory(history);
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(liveSave);
+    const saved = loadPersistedHistory()!;
+    const withPassage =
+      location === "undo"
+        ? undo(saved)
+        : location === "redo"
+          ? redo(saved)
+          : saved;
+    expect(withPassage.present.items).toEqual([passage]);
+
+    vi.stubGlobal("location", { pathname: "/spacory/" });
+    const live = loadPersistedHistory()!;
+    expect(live.present.items).toEqual([]);
+    expect(live.past).toEqual(shared.past);
+    expect(live.future).toEqual(shared.future);
   });
 
   it("keeps later live edits across the upgrade while a preview can resume its fixture draft", () => {

@@ -2198,7 +2198,11 @@ export function FloorPlan() {
             draftRouteId={shownStairDraft?.source?.id}
             scale={view.scale}
           />
-          <WallsLayer geometry={wallGeometry} />
+          <WallsLayer
+            geometry={wallGeometry}
+            wallsById={wallsById}
+            items={plan.items}
+          />
           <ItemsLayer />
           <CabinetsLayer
             cabinets={plan.cabinets}

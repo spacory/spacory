@@ -3,7 +3,6 @@ import {
   DOOR_HINGE_RADIUS,
   getDoorArcPath,
   getDoorGeometry,
-  getPassageRect,
   getWindowGeometry,
 } from "@geometry/itemGeometry";
 
@@ -14,23 +13,9 @@ export function ItemsLayer() {
   return (
     <g data-layer="items">
       {plan.items.map((item) => {
+        if (item.type === "passage") return null;
         const wall = wallsById.get(item.wallAttach.wallId);
         if (!wall) return null;
-
-        if (item.type === "passage") {
-          const rect = getPassageRect(item, wall);
-          return (
-            <rect
-              key={item.id}
-              x={rect.x}
-              y={rect.y}
-              width={rect.width}
-              height={rect.height}
-              transform={`rotate(${rect.angleDeg}, ${rect.cx}, ${rect.cy})`}
-              fill="var(--sp-bg)"
-            />
-          );
-        }
 
         if (item.type === "window") {
           const { rect, midline } = getWindowGeometry(item, wall);

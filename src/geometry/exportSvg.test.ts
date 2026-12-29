@@ -84,25 +84,32 @@ describe("buildExportSvg", () => {
     expect(markup).toContain("<circle");
   });
 
-  it("paints a clear passage across the current faces of a thick partition", () => {
+  it("cuts only the host polygon when a full-length passage reaches a T-junction", () => {
+    const left = wall(0, 0, 200, 0, 10, "left");
+    const right = wall(200, 0, 400, 0, 10, "right");
     const partition = wall(200, 0, 200, 300, 30, "partition");
     const { markup } = buildExportSvg(
       planOf(
-        [partition],
+        [left, right, partition],
         [
           {
             id: "passage",
             type: "passage",
-            wallAttach: { wallId: partition.id, offset: 80, length: 120 },
+            wallAttach: { wallId: partition.id, offset: 0, length: 300 },
             thickness: 18,
             props: {},
           },
         ],
       ),
     );
+    expect(markup).toContain('<mask id="passage-2" maskUnits="userSpaceOnUse"');
     expect(markup).toContain(
-      `<g data-layer="items"><rect x="140" y="121" width="120" height="38" transform="rotate(90, 200, 140)" fill="${EXPORT_BACKGROUND}" /></g>`,
+      '<rect x="50" y="131" width="300" height="38" transform="rotate(90, 200, 150)" fill="black" />',
     );
+    expect(markup.match(/<polygon [^>]+ mask="[^"]+" \/>/g)).toEqual([
+      `<polygon points="185,0 185,300 215,300 215,0" fill="${EXPORT_WALL_COLOR}" mask="url(#passage-2)" />`,
+    ]);
+    expect(markup).toContain('<g data-layer="items"></g>');
   });
 
   it("draws and frames a wall-backed basin beyond the angled wall footprint", () => {

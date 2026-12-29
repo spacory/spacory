@@ -291,18 +291,16 @@ describe("FloorPlan touch gestures", () => {
     up(1, 200, 200);
 
     const items = () => useApp.getState().plan.items;
-    const itemLayer = canvas.querySelector('[data-layer="items"]')!;
+    const wallLayer = canvas.querySelector('[data-layer="walls"]')!;
     expect(items()).toMatchObject([
       {
         type: "passage",
         wallAttach: { wallId: "partition", offset: 80, length: 120 },
       },
     ]);
-    expect(itemLayer.children).toHaveLength(1);
-    const gap = itemLayer.firstElementChild!;
+    expect(wallLayer.querySelectorAll("polygon[mask]")).toHaveLength(1);
+    const gap = wallLayer.querySelector('mask rect[fill="black"]')!;
     expect(gap.tagName).toBe("rect");
-    expect(gap.getAttribute("fill")).toBe("var(--sp-bg)");
-    expect(gap.getAttribute("stroke")).toBeNull();
     expect(gap.getAttribute("transform")).toBe("rotate(90, 200, 140)");
     expect(gap.getAttribute("width")).toBe("120");
     expect(walls()).toEqual(plan.walls);
@@ -310,8 +308,14 @@ describe("FloorPlan touch gestures", () => {
     expect(areas()).toEqual([60_000, 60_000]);
 
     fireEvent.click(screen.getByRole("button", { name: "Select" }));
-    down(1, 200, 140);
-    up(1, 200, 140);
+    down(1, 200, 250);
+    up(1, 200, 250);
+    act(() => useApp.getState().nudgeSelectedWallThickness(30));
+    expect(gap.getAttribute("height")).toBe("48");
+    down(1, 218, 140);
+    up(1, 218, 140);
+    const selection = canvas.querySelector('[data-layer="selection"] rect');
+    expect(selection?.getAttribute("height")).toBe("48");
     const width = screen.getByRole("spinbutton", { name: "Width" });
     fireEvent.change(width, { target: { value: "160" } });
     fireEvent.keyDown(width, { key: "Enter" });
@@ -321,7 +325,7 @@ describe("FloorPlan touch gestures", () => {
     const resized = items()[0];
     expect(loadPersistedHistory()?.present.items).toEqual([resized]);
     fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(itemLayer.children).toHaveLength(0);
+    expect(wallLayer.querySelector("mask")).toBeNull();
     expect(items()).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(items()).toEqual([resized]);
