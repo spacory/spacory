@@ -51,45 +51,33 @@ export interface DoorGeometry {
 
 export const DOOR_HINGE_RADIUS = 3;
 
-function fitPassageOffset(
-  wall: Wall,
-  [aLeft, bLeft, bRight, aRight]: WallQuad,
-  offset: number,
-  length: number,
-): number {
+type OpeningShape = Pick<Item, "type" | "wallAttach" | "thickness">;
+
+function paintedWallSpan(wall: Wall, [aLeft, bLeft, bRight, aRight]: WallQuad) {
   const starts = [aLeft, aRight].map((p) => projectPointToWall(p, wall).offset);
   const ends = [bLeft, bRight].map((p) => projectPointToWall(p, wall).offset);
-  let start = Math.max(...starts);
-  let end = Math.min(...ends);
+  const start = Math.max(...starts);
+  const end = Math.min(...ends);
   // A short, skewed wall may have no span that covers both faces.
-  if (start >= end) {
-    start = Math.min(...starts);
-    end = Math.max(...ends);
-  }
-  const last = end - length;
-  // Fit within the painted span. A wider opening can cover the whole span.
-  return Math.max(
-    Math.min(start, last),
-    Math.min(offset, Math.max(start, last)),
-  );
+  return start < end
+    ? { start, end }
+    : { start: Math.min(...starts), end: Math.max(...ends) };
 }
 
 export function getOpeningRect(
-  item: Pick<Item, "type" | "wallAttach" | "thickness">,
+  item: OpeningShape,
   wall: Wall,
-  polygon?: WallQuad,
+  {
+    offset,
+    length,
+  }: Pick<WallAttachment, "offset" | "length"> = item.wallAttach,
 ): OpeningRect {
-  const { offset, length } = item.wallAttach;
-  const start =
-    item.type === "passage" && polygon
-      ? fitPassageOffset(wall, polygon, offset, length)
-      : offset;
   const thickness =
     item.type === "passage"
       ? wall.thickness + OPENING_PAINT_PADDING
       : item.thickness;
   const angle = getWallAngle(wall);
-  const c = getPointOnWall(wall, start + length / 2);
+  const c = getPointOnWall(wall, offset + length / 2);
   return {
     x: c.x - length / 2,
     y: c.y - thickness / 2,
@@ -117,10 +105,95 @@ export function getWindowGeometry(
   };
 }
 
-export function getPassageMasks(
+/** Fit colliding cutouts together so junction trim cannot erase their spacing. */
+export function fitWallPassages<T extends OpeningShape>(
+  passages: readonly T[],
+  wall: Wall,
+  polygon: WallQuad,
+): Map<T, OpeningRect> {
+  const { start, end } = paintedWallSpan(wall, polygon);
+  const available = end - start;
+  const ordered = passages.toSorted(
+    (a, b) => a.wallAttach.offset - b.wallAttach.offset,
+  );
+  const place = (first: number, last: number, to: number) => {
+    const from = ordered[first].wallAttach.offset;
+    const span = to - from;
+    // Keep individual widths whenever the group fits. On a short wall, fit
+    // the whole group proportionally to retain its internal gaps and order.
+    const scale =
+      first < last && available > 0 && span > available ? available / span : 1;
+    const width = span * scale;
+    const lastStart = end - width;
+    const offset = Math.max(
+      Math.min(start, lastStart),
+      Math.min(from, Math.max(start, lastStart)),
+    );
+    return { first, last, from, to, offset, width, scale };
+  };
+
+  const groups: ReturnType<typeof place>[] = [];
+  for (const [index, { wallAttach }] of ordered.entries()) {
+    let group = place(index, index, wallAttach.offset + wallAttach.length);
+    let previous = groups.at(-1);
+    // Fitting a group can move it again, including toward the previous group
+    // when the far end of the wall is trimmed.
+    while (
+      previous &&
+      (previous.to >= group.from ||
+        previous.offset + previous.width >= group.offset)
+    ) {
+      groups.pop();
+      group = place(previous.first, index, Math.max(previous.to, group.to));
+      previous = groups.at(-1);
+    }
+    groups.push(group);
+  }
+
+  const rects = new Map<T, OpeningRect>();
+  for (const { first, last, from, offset, scale } of groups) {
+    for (const item of ordered.slice(first, last + 1)) {
+      rects.set(
+        item,
+        getOpeningRect(item, wall, {
+          offset: offset + (item.wallAttach.offset - from) * scale,
+          length: item.wallAttach.length * scale,
+        }),
+      );
+    }
+  }
+  return rects;
+}
+
+export function getPassageRects(
   items: Item[],
   wallsById: ReadonlyMap<string, Wall>,
   polygons: WallGeometry["walls"],
+): Map<string, OpeningRect> {
+  const byWall = new Map<string, Item[]>();
+  for (const item of items) {
+    if (item.type !== "passage") continue;
+    const { wallId } = item.wallAttach;
+    const list = byWall.get(wallId);
+    if (list) list.push(item);
+    else byWall.set(wallId, [item]);
+  }
+  const rects = new Map<string, OpeningRect>();
+  for (const [wallId, passages] of byWall) {
+    const wall = wallsById.get(wallId);
+    const polygon = polygons.get(wallId);
+    if (!wall || !polygon) continue;
+    for (const [item, rect] of fitWallPassages(passages, wall, polygon)) {
+      rects.set(item.id, rect);
+    }
+  }
+  return rects;
+}
+
+export function getPassageMasks(
+  items: Item[],
+  polygons: WallGeometry["walls"],
+  passageRects: ReadonlyMap<string, OpeningRect>,
 ) {
   const masks = new Map<
     string,
@@ -130,11 +203,11 @@ export function getPassageMasks(
     }
   >();
   for (const item of items) {
-    if (item.type !== "passage") continue;
+    const rect = passageRects.get(item.id);
+    if (!rect) continue;
     const { wallId } = item.wallAttach;
-    const wall = wallsById.get(wallId);
     const polygon = polygons.get(wallId);
-    if (!wall || !polygon) continue;
+    if (!polygon) continue;
     let mask = masks.get(wallId);
     if (!mask) {
       const xs = polygon.map((p) => p.x);
@@ -153,10 +226,7 @@ export function getPassageMasks(
       };
       masks.set(wallId, mask);
     }
-    mask.cutouts.push({
-      id: item.id,
-      rect: getOpeningRect(item, wall, polygon),
-    });
+    mask.cutouts.push({ id: item.id, rect });
   }
   return masks;
 }

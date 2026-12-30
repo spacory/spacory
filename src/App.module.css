@@ -6,3 +6,12 @@
   height: 100dvh;
   overflow: hidden;
 }
+
+.autosaveConflict {
+  position: absolute;
+  inset-block-end: 4.5rem;
+  inset-inline: 1rem;
+  z-index: 6;
+  max-inline-size: 30rem;
+  margin-inline: auto;
+}

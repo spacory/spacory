@@ -1,7 +1,14 @@
-import type { DoorItem, Point, Wall, WindowItem } from "@app/schema";
+import type {
+  DoorItem,
+  PassageItem,
+  Point,
+  Wall,
+  WindowItem,
+} from "@app/schema";
 import { describe, expect, it } from "vitest";
 import {
   doorSwingFootprints,
+  fitWallPassages,
   getDoorArcPath,
   getDoorGeometry,
   getDoorSweepPoints,
@@ -58,6 +65,45 @@ describe("translateWallAttachment", () => {
         y: 10,
       }),
     ).toBeNull();
+  });
+});
+
+describe("fitWallPassages", () => {
+  const passage = (offset: number): PassageItem => ({
+    id: `passage-${offset}`,
+    type: "passage",
+    wallAttach: { wallId: "w", offset, length: 5 },
+    thickness: 18,
+    props: {},
+  });
+
+  it("only moves the spans that collide after the host is trimmed", () => {
+    const passages = [passage(0), passage(10), passage(65)];
+    const rects = fitWallPassages(passages, wall(0, 0, 100, 0), [
+      { x: 10, y: 5 },
+      { x: 100, y: 5 },
+      { x: 100, y: -5 },
+      { x: 10, y: -5 },
+    ]);
+
+    expect(passages.map((item) => rects.get(item)?.x)).toEqual([10, 20, 65]);
+    expect(passages.map((item) => rects.get(item)?.width)).toEqual([5, 5, 5]);
+  });
+
+  it("preserves separating wall segments when the trim leaves less space than the group spans", () => {
+    const passages = [passage(0), passage(10), passage(20)];
+    const rects = fitWallPassages(passages, wall(0, 0, 28, 0), [
+      { x: 10, y: 5 },
+      { x: 28, y: 5 },
+      { x: 28, y: -5 },
+      { x: 10, y: -5 },
+    ]);
+    const [first, second, third] = passages.map((item) => rects.get(item)!);
+
+    expect(first.x).toBeCloseTo(10);
+    expect(third.x + third.width).toBeCloseTo(28);
+    expect(second.x - (first.x + first.width)).toBeCloseTo(3.6);
+    expect(third.x - (second.x + second.width)).toBeCloseTo(3.6);
   });
 });
 

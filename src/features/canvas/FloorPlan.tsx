@@ -56,7 +56,11 @@ import {
   translateFixtureGroup,
 } from "@geometry/fixtures";
 import { hitConnectionPoint, hitItem, hitWall } from "@geometry/hit";
-import { getOpeningRect } from "@geometry/itemGeometry";
+import {
+  fitWallPassages,
+  getOpeningRect,
+  getPassageRects,
+} from "@geometry/itemGeometry";
 import {
   computeWallGeometry,
   paintedWallPolygons,
@@ -226,6 +230,7 @@ export function FloorPlan() {
     () => new Map(plan.walls.map((wall) => [wall.id, wall])),
     [plan.walls],
   );
+
   const tool = useApp((s) => s.tool);
   const view = useApp((s) => s.view);
   const setView = useApp((s) => s.setView);
@@ -259,6 +264,10 @@ export function FloorPlan() {
   const wallGeometry = useMemo(
     () => computeWallGeometry(plan.walls),
     [plan.walls],
+  );
+  const passageRects = useMemo(
+    () => getPassageRects(plan.items, wallsById, wallGeometry.walls),
+    [plan.items, wallsById, wallGeometry],
   );
   const cabinetFaces = useMemo(
     () => getCabinetFaces(plan.walls, wallGeometry),
@@ -1308,13 +1317,7 @@ export function FloorPlan() {
           const wall = wallsById.get(item.wallAttach.wallId);
           return (
             wall &&
-            hitItem(
-              world,
-              item,
-              wall,
-              tolerance,
-              wallGeometry.walls.get(wall.id),
-            )
+            hitItem(world, item, wall, tolerance, passageRects.get(item.id))
           );
         });
       // Doors and windows paint above passage cutouts. Check both shapes
@@ -2131,15 +2134,28 @@ export function FloorPlan() {
     const wall = opening.host;
     const a = Math.min(opening.startOffset, opening.currentOffset);
     const b = Math.max(opening.startOffset, opening.currentOffset);
-    const { x, y, width, height, angleDeg, cx, cy } = getOpeningRect(
-      {
-        type: opening.type,
-        thickness: opening.thickness,
-        wallAttach: { wallId: wall.id, offset: a, length: b - a },
-      },
-      wall,
-      wallGeometry.walls.get(wall.id),
-    );
+    const candidate = {
+      type: opening.type,
+      thickness: opening.thickness,
+      wallAttach: { wallId: wall.id, offset: a, length: b - a },
+    };
+    const polygon = wallGeometry.walls.get(wall.id);
+    const fitted =
+      opening.type === "passage" && polygon
+        ? fitWallPassages(
+            [
+              ...plan.items.filter(
+                (item) =>
+                  item.type === "passage" && item.wallAttach.wallId === wall.id,
+              ),
+              candidate,
+            ],
+            wall,
+            polygon,
+          ).get(candidate)
+        : undefined;
+    const { x, y, width, height, angleDeg, cx, cy } =
+      fitted ?? getOpeningRect(candidate, wall);
     return (
       <rect
         x={x}
@@ -2221,6 +2237,7 @@ export function FloorPlan() {
             geometry={wallGeometry}
             wallsById={wallsById}
             items={plan.items}
+            passageRects={passageRects}
           />
           <ItemsLayer />
           <CabinetsLayer
@@ -2240,6 +2257,7 @@ export function FloorPlan() {
           <SelectionLayer
             outlinePreview={editedOutline}
             polygons={wallGeometry.walls}
+            passageRects={passageRects}
           />
           {tool === "select" && focusedRoomOutline && (
             <RoomFocusLayer outline={focusedRoomOutline} />

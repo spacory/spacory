@@ -232,6 +232,90 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
   });
 
+  it.each([
+    "passage",
+    "fixture",
+  ] as const)("updates an existing live %s draft when there is no quota to recover an older preview", (kind) => {
+    vi.stubGlobal("location", { pathname: "/spacory/" });
+    const storage = localStorage;
+    const live = planNamed("Live draft", 500);
+    savePersistedHistory(
+      createHistory(
+        kind === "passage"
+          ? { ...live, items: [passage] }
+          : { ...live, fixtures: [electrical] },
+      ),
+    );
+    const loaded = loadPersistedDraft()!;
+    const preview = createHistory({
+      ...planNamed("Legacy preview", 300),
+      items: [passage],
+    });
+    const legacy = JSON.stringify({ format: 3, ...preview });
+    storage.setItem(HISTORY_STORAGE_KEY, legacy);
+    const setItem = storage.setItem;
+    const write = vi
+      .spyOn(storage, "setItem")
+      .mockImplementation((key, value) => {
+        if (storage.getItem(key) === null)
+          throw new Error("QuotaExceededError");
+        setItem(key, value);
+      });
+
+    const resized = {
+      ...planNamed("Live wall edit", 650),
+      items: loaded.history.present.items,
+    };
+    savePersistedHistory(
+      kind === "passage"
+        ? commit(loaded.history, resized)
+        : createHistory(resized),
+      loaded.source,
+    );
+
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(legacy);
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(650);
+    write.mockRestore();
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    expect(loadPersistedHistory()?.present.meta.name).toBe("Legacy preview");
+  });
+
+  it("keeps the newer passage draft active when a stale passage tab edits a wall", () => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const first = createHistory({
+      ...planNamed("Preview", 200),
+      items: [passage],
+    });
+    savePersistedHistory(first);
+    const stale = loadPersistedDraft()!;
+    const current = loadPersistedDraft()!;
+    const second: PassageItem = {
+      ...passage,
+      id: "second-passage",
+      wallAttach: { ...passage.wallAttach, offset: 90 },
+    };
+    savePersistedHistory(
+      commit(current.history, {
+        ...current.history.present,
+        items: [passage, second],
+      }),
+      current.source,
+    );
+    const edited = { ...planNamed("Stale wall edit", 230), items: [passage] };
+
+    const blocked = savePersistedHistory(
+      commit(stale.history, edited),
+      stale.source,
+    );
+
+    const latest = loadPersistedHistory()!;
+    expect(latest.present.items).toEqual([passage, second]);
+    expect(latest.present.walls[0].b.x).toBe(200);
+    expect(blocked).toMatchObject({ kind: "passage", conflicted: true });
+    savePersistedHistory(commit(stale.history, edited), blocked);
+    expect(loadPersistedHistory()?.present.items).toEqual([passage, second]);
+  });
+
   it("moves a legacy isolated passage save before an older preview can replace it", () => {
     vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
     const preview = createHistory({

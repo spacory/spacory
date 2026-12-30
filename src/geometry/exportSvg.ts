@@ -17,6 +17,7 @@ import {
   getDoorArcPath,
   getDoorGeometry,
   getPassageMasks,
+  getPassageRects,
   getWindowGeometry,
 } from "./itemGeometry";
 import { computeWallGeometry, polygonToPoints } from "./junction";
@@ -112,7 +113,8 @@ export function buildExportSvg(
   const { walls: wallPolys, junctions } = computeWallGeometry(plan.walls);
   const paintedWalls = [...wallPolys.values(), ...junctions];
   const wallsById = new Map(plan.walls.map((w) => [w.id, w]));
-  const passageMasks = getPassageMasks(plan.items, wallsById, wallPolys);
+  const passageRects = getPassageRects(plan.items, wallsById, wallPolys);
+  const passageMasks = getPassageMasks(plan.items, wallPolys, passageRects);
 
   const outlineShapes = plan.outdoorOutlines
     ?.map(({ closed, points }) => {

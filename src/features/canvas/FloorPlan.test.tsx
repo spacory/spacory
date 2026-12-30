@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
+import { commit } from "@app/history";
 import { parsePlan, serializePlan } from "@app/io";
-import { loadPersistedHistory } from "@app/persistence";
+import {
+  loadPersistedDraft,
+  loadPersistedHistory,
+  savePersistedHistory,
+} from "@app/persistence";
 import { MAX_ROOM_NAME_LENGTH } from "@app/roomName";
 import {
   createInitialPlan,
@@ -374,6 +379,105 @@ describe("FloorPlan touch gestures", () => {
     expect(
       screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" }).value,
     ).toBe("5");
+  });
+
+  it("lets a stale passage tab keep editing and shows how to export its unsaved plan", () => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    const passage = {
+      id: "first-passage",
+      type: "passage" as const,
+      thickness: 18,
+      wallAttach: { wallId: "host", offset: 140, length: 60 },
+      props: {},
+    };
+    plan.items = [passage];
+    setupEditor({ plan, tool: "select" });
+
+    const otherTab = loadPersistedDraft()!;
+    const second = {
+      ...passage,
+      id: "second-passage",
+      wallAttach: { ...passage.wallAttach, offset: 240 },
+    };
+    savePersistedHistory(
+      commit(otherTab.history, {
+        ...otherTab.history.present,
+        items: [passage, second],
+      }),
+      otherTab.source,
+    );
+
+    act(() => {
+      useApp.getState().selectWall("host");
+      useApp.getState().nudgeSelectedWallThickness(10);
+    });
+
+    expect(useApp.getState().plan.walls[0].thickness).toBe(20);
+    expect(
+      screen.getByText(/Autosave is paused here/).getAttribute("role"),
+    ).toBe("alert");
+    expect(loadPersistedHistory()?.present.items).toEqual([passage, second]);
+    expect(loadPersistedHistory()?.present.walls[0].thickness).toBe(10);
+  });
+
+  it("paints two distinct passages beside a trimmed junction and selects each gap", () => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      { ...wall(0, 100, 200, 100, "left"), thickness: 20 },
+      { ...wall(200, 100, 400, 100, "right"), thickness: 20 },
+      wall(200, 100, 200, 300, "partition"),
+    ];
+    plan.items = [
+      {
+        id: "outside",
+        type: "passage",
+        thickness: 18,
+        wallAttach: { wallId: "partition", offset: 10, length: 5 },
+        props: {},
+      },
+      {
+        id: "at-junction",
+        type: "passage",
+        thickness: 18,
+        wallAttach: { wallId: "partition", offset: 0, length: 5 },
+        props: {},
+      },
+    ];
+    setupEditor({ plan, tool: "select" });
+
+    const cutouts = [...canvas.querySelectorAll('mask rect[fill="black"]')];
+    const expected = ["rotate(90, 200, 112.5)", "rotate(90, 200, 122.5)"];
+    expect(
+      cutouts.map((rect) => rect.getAttribute("transform")).sort(),
+    ).toEqual(expected);
+    expect(cutouts.map((rect) => rect.getAttribute("width"))).toEqual([
+      "5",
+      "5",
+    ]);
+    const { markup } = buildExportSvg(useApp.getState().plan);
+    for (const transform of expected) {
+      expect(markup).toContain(
+        `width="5" height="18" transform="${transform}" fill="black"`,
+      );
+    }
+
+    down(1, 200, 112.5);
+    up(1, 200, 112.5);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["at-junction"]));
+    expect(
+      canvas
+        .querySelector('[data-layer="selection"] rect')
+        ?.getAttribute("transform"),
+    ).toBe(expected[0]);
+    down(1, 200, 122.5);
+    up(1, 200, 122.5);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["outside"]));
+    expect(
+      canvas
+        .querySelector('[data-layer="selection"] rect')
+        ?.getAttribute("transform"),
+    ).toBe(expected[1]);
   });
 
   it("selects a window drawn over a passage and can still select the clear span", () => {

@@ -11,8 +11,10 @@ A passage is a wall attachment. The canvas and image exports mask only the
 host wall polygon so the adjoining walls and junction fills stay intact.
 The cutout, draft preview, hit area, and selection outline share the rendered
 geometry. Fit the cutout inside the painted host when a junction trims an
-endpoint, so a short passage still opens a gap at the junction. The saved
-offset and width continue to refer to the wall centerline.
+endpoint. When fitting brings multiple passages together, fit them as a group
+to retain the original wall segments between them. Scale a group only when its
+span exceeds the painted host. Saved offsets and widths refer to the wall
+centerline.
 Room detection continues to use the wall centerline. Doors and windows paint
 above passages and take priority where their geometry overlaps. Hit tolerance
 applies after checking the actual opening shapes, so exposed passage spans
@@ -23,7 +25,10 @@ passage-capable editors. Preview and live drafts use separate keys. Each tab
 keeps the storage destination of its loaded draft, including after an edit
 clears the last passage from Redo. Before replacing a legacy shared or fixture
 save, copy any passage history to protected storage. Keep distinct recovered
-saves in order so reopening the preview loads the latest recovery.
+saves in order so reopening the preview loads the latest recovery. A failed
+recovery only blocks writes that depend on the missing copy. When a different
+tab saves a newer passage draft, pause autosave in the stale tab and offer
+JSON export of its in-memory edits.
 
 ## Clear wall and opening drafts on tool changes
 

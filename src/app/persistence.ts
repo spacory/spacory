@@ -245,7 +245,11 @@ function readStoredHistory(storage: Storage, key: string) {
 }
 
 type HistoryEnvelope = NonNullable<ReturnType<typeof readHistoryEnvelope>>;
-type PassageDraft = { kind: "passage"; text: string | null };
+type PassageDraft = {
+  kind: "passage";
+  text: string | null;
+  conflicted?: true;
+};
 type DraftSource =
   | { kind: "shared" }
   | { kind: "fixture"; text: string | null }
@@ -327,9 +331,9 @@ export function loadPersistedDraft(): PersistedDraft | null {
     !supportsLegacyOpenings(isolated.source) &&
     !recoverPassages(storage, key, isolated.text, passageKey);
   const passage =
+    latestPassageHistory(storage, passageKey) ??
     (pendingIsolated ? isolated : null) ??
     (preview && pendingShared ? shared : null) ??
-    latestPassageHistory(storage, passageKey) ??
     (preview
       ? latestPassageHistory(storage, RECOVERED_PASSAGE_HISTORY_STORAGE_KEY)
       : null);
@@ -402,14 +406,20 @@ function savePassageDraft(
 ): PassageDraft {
   try {
     const { slots, nextKey } = passageSlots(storage, passageKey);
-    const latest = slots.at(-1);
-    // A stale tab must leave newer saves intact. Keep the migration copy if
-    // deleting the legacy source was interrupted, so the retry can find it.
+    const last = slots.at(-1);
+    const latest =
+      last?.text === draft.text
+        ? last
+        : slots.findLast(({ key }) => readStoredHistory(storage, key));
+    // Appending a save from a stale tab would make it the draft reloaded by
+    // every tab. Keep the newer draft active and let the stale tab export.
+    if (latest && latest.text !== draft.text)
+      return { ...draft, conflicted: true };
+
+    // An interrupted cleanup can leave the legacy source in place. Keep
+    // the migration copy so a later retry can recognize it.
     const reuse =
-      latest &&
-      latest.text === draft.text &&
-      latest.text !== shared?.text &&
-      latest.text !== isolated?.text;
+      latest && latest.text !== shared?.text && latest.text !== isolated?.text;
     const text = writeHistory(storage, reuse ? latest.key : nextKey, history);
     return text === null ? draft : { kind: "passage", text };
   } catch {
@@ -454,22 +464,33 @@ export function savePersistedHistory(
   if (source?.kind === "passage" || !supportsLegacyOpenings(history)) {
     const draft: PassageDraft =
       source?.kind === "passage" ? source : { kind: "passage", text: null };
-    if (pendingShared || pendingIsolated) return draft;
+    if (
+      (preview && pendingShared && draft.text === shared?.text) ||
+      (pendingIsolated && draft.text === isolated?.text)
+    )
+      return draft;
     return savePassageDraft(
       storage,
       passageKey,
       history,
       draft,
-      shared,
+      preview ? shared : null,
       isolated,
     );
   }
 
-  // Preview tabs that loaded a fixture draft keep their edits isolated.
+  // Use the fixture slot if a legacy passage still occupies the shared slot.
+  // Leave a different tab's fixture draft intact when falling back.
   const share =
+    !pendingShared &&
     !(preview && (source ? source.kind === "fixture" : isolated)) &&
     historySupports(history, "fixtures", hasLiveFixtures);
-  if (share ? pendingShared : pendingIsolated) return source;
+  if (
+    !share &&
+    (pendingIsolated ||
+      (pendingShared && isolated && source?.kind === "shared"))
+  )
+    return source;
   const replaced =
     isolated &&
     !pendingIsolated &&

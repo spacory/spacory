@@ -1,5 +1,5 @@
 import type { Item, Wall } from "@app/schema";
-import { getPassageMasks } from "@geometry/itemGeometry";
+import { getPassageMasks, type OpeningRect } from "@geometry/itemGeometry";
 import { polygonToPoints, type WallGeometry } from "@geometry/junction";
 import { useId } from "react";
 
@@ -7,14 +7,16 @@ export function WallsLayer({
   geometry,
   wallsById,
   items,
+  passageRects,
 }: {
   geometry: WallGeometry;
   wallsById: ReadonlyMap<string, Wall>;
   items: Item[];
+  passageRects: ReadonlyMap<string, OpeningRect>;
 }) {
   const maskPrefix = useId();
   const { walls: polygons, junctions } = geometry;
-  const masks = getPassageMasks(items, wallsById, polygons);
+  const masks = getPassageMasks(items, polygons, passageRects);
 
   return (
     <g data-layer="walls">
