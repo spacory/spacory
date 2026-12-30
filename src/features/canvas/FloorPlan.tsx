@@ -110,7 +110,7 @@ import {
   stairHandleRadius,
   stairIntersectsRect,
 } from "@geometry/stairs";
-import { findNearestWall, getPointOnWall, getWallLength } from "@geometry/wall";
+import { findNearestWall, getWallLength } from "@geometry/wall";
 import { wallDimensions } from "@geometry/wallDimensions";
 import { createPlanLabelMeasurer } from "@ui/planLabelMeasurer";
 import { createRoomLabelMeasurer } from "@ui/roomLabelMeasurer";
@@ -1903,11 +1903,11 @@ export function FloorPlan() {
       const r = rectFrom(marquee.x0, marquee.y0, world.x, world.y);
       // select items
       for (const item of plan.items) {
-        const wall = plan.walls.find((w) => w.id === item.wallAttach.wallId);
+        const wall = wallsById.get(item.wallAttach.wallId);
         if (!wall) continue;
-        const mid = item.wallAttach.offset + item.wallAttach.length / 2;
-        const center = getPointOnWall(wall, mid);
-        if (pointInRect(center, r)) selectItem(item.id, true);
+        const { cx, cy } =
+          passageRects.get(item.id) ?? getOpeningRect(item, wall);
+        if (pointInRect({ x: cx, y: cy }, r)) selectItem(item.id, true);
       }
       // select walls
       for (const wall of plan.walls) {

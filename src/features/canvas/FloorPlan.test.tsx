@@ -379,6 +379,14 @@ describe("FloorPlan touch gestures", () => {
     expect(
       screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" }).value,
     ).toBe("5");
+
+    down(1, 175, 121);
+    move(1, 225, 106);
+    up(1, 225, 106);
+    expect(useApp.getState().selectedWalls).toEqual(new Set(["partition"]));
+    expect(useApp.getState().selectedItems).toEqual(
+      new Set([editorPlan.items[0].id]),
+    );
   });
 
   it("lets a stale passage tab keep editing and shows how to export its unsaved plan", () => {

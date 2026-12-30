@@ -11,7 +11,7 @@ import styles from "./App.module.css";
 
 export default function App() {
   const projectRevision = useApp((s) => s.projectRevision);
-  const autosaveConflict = useApp((s) => s.autosaveConflict);
+  const autosaveError = useApp((s) => s.autosaveError);
   useEffect(() => registerPlanTools(projectRevision), [projectRevision]);
 
   return (
@@ -21,10 +21,14 @@ export default function App() {
       <PropertiesPanel />
       <FloorPlan />
       <CanvasControls />
-      {autosaveConflict && (
+      {autosaveError && (
         <ErrorNotice
-          className={styles.autosaveConflict}
-          message="Another tab saved a newer draft. Autosave is paused here. Use Export → JSON to keep your edits before reloading."
+          className={styles.autosaveNotice}
+          message={
+            autosaveError === "conflict"
+              ? "Another tab saved a newer draft. Autosave is paused here. Use Export → JSON to keep your edits before reloading."
+              : "Autosave failed. Use Export → JSON to keep your edits before reloading."
+          }
         />
       )}
     </div>

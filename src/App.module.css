@@ -7,7 +7,7 @@
   overflow: hidden;
 }
 
-.autosaveConflict {
+.autosaveNotice {
   position: absolute;
   inset-block-end: 4.5rem;
   inset-inline: 1rem;

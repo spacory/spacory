@@ -180,7 +180,7 @@ interface AppState {
   plan: Plan;
   /** Changes only when a project is loaded and replaces the undo timeline. */
   projectRevision: number;
-  autosaveConflict: boolean;
+  autosaveError: "conflict" | "failed" | null;
   tool: Tool;
   view: ViewState;
   /** Canvas size in CSS pixels, mirrored from the SVG element (FloorPlan). */
@@ -429,10 +429,9 @@ let { history, source } = loadPersistedDraft() ?? {
 /** Autosave the whole undo/redo history after every history mutation. */
 function persist() {
   source = savePersistedHistory(history, source) ?? source;
-  const autosaveConflict =
-    source.kind === "passage" && source.conflicted === true;
-  if (useApp.getState().autosaveConflict !== autosaveConflict)
-    useApp.setState({ autosaveConflict });
+  const autosaveError = source.autosaveError ?? null;
+  if (useApp.getState().autosaveError !== autosaveError)
+    useApp.setState({ autosaveError });
 }
 
 function mountedObjects(plan: Plan): WallMountedObject[] {
@@ -1398,7 +1397,7 @@ function translatePlanSelection(
 export const useApp = create<AppState>((set, get) => ({
   plan: history.present,
   projectRevision: 0,
-  autosaveConflict: false,
+  autosaveError: null,
   tool: "wall",
   view: loadPersistedView() ?? DEFAULT_VIEW,
   canvasSize: { width: 800, height: 600 },

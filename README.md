@@ -125,9 +125,9 @@ connected room structures.
 - 🔄 **Undo / redo** — diff-based history that also **survives a page refresh**
 - ♻️ **Autosave** — the working plan and the viewport (pan/zoom) are persisted to
   `localStorage` and restored on reload. An invalid saved plan opens a blank
-  editor, and new edits autosave as usual. If another tab saves a newer
-  passage draft, use **Export → JSON** to keep your current edits before
-  reloading.
+  editor, and new edits autosave as usual. If autosave fails or another tab
+  saves a newer passage draft, use **Export → JSON** to keep your current
+  edits before reloading.
 - 💾 **Import / export** — load a plan from JSON or download it from **Export → JSON**.
   If a JSON import is invalid, the editor shows the error and keeps the current
   plan. Entity IDs must be unique across the plan.

@@ -9,12 +9,12 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 
 A passage is a wall attachment. The canvas and image exports mask only the
 host wall polygon so the adjoining walls and junction fills stay intact.
-The cutout, draft preview, hit area, and selection outline share the rendered
-geometry. Fit the cutout inside the painted host when a junction trims an
-endpoint. When fitting brings multiple passages together, fit them as a group
-to retain the original wall segments between them. Scale a group only when its
-span exceeds the painted host. Saved offsets and widths refer to the wall
-centerline.
+The cutout, draft preview, click and marquee selection, and selection outline
+share the rendered geometry. Fit the cutout inside the painted host when a
+junction trims an endpoint. When fitting brings passages together, fit them as
+a group to retain the original wall segments between them. Scale a group only
+when its span exceeds the painted host. Saved offsets and widths refer to the
+wall centerline.
 Room detection continues to use the wall centerline. Doors and windows paint
 above passages and take priority where their geometry overlaps. Hit tolerance
 applies after checking the actual opening shapes, so exposed passage spans
@@ -24,11 +24,20 @@ A passage anywhere in the undo timeline moves autosaves to keys reserved for
 passage-capable editors. Preview and live drafts use separate keys. Each tab
 keeps the storage destination of its loaded draft, including after an edit
 clears the last passage from Redo. Before replacing a legacy shared or fixture
-save, copy any passage history to protected storage. Keep distinct recovered
-saves in order so reopening the preview loads the latest recovery. A failed
-recovery only blocks writes that depend on the missing copy. When a different
-tab saves a newer passage draft, pause autosave in the stale tab and offer
-JSON export of its in-memory edits.
+save, copy any passage history to protected storage. Store shared recoveries
+under their own keys so previews can prefer them over fixture recoveries once
+both copies fit, regardless of which copy fit first. An active passage draft
+still takes priority. Saving edits to a recovered preview
+makes it the active draft. Try saving the full history in a
+separate active slot, then in the recovered slot, before falling back to the
+current plan. If all safe writes fail, keep the edits in memory and offer JSON
+export. A failed recovery only blocks writes that depend on the missing copy.
+When another tab saves a newer passage draft, pause autosave and offer JSON
+export even if the stale tab opened a shared or fixture draft. Before making a
+recovered preview active, check whether a legacy shared passage draft appeared
+or changed since the tab opened. If an unchanged shared draft moves into a
+recovery slot after quota is lifted, keep it available without treating the
+preview as stale.
 
 ## Clear wall and opening drafts on tool changes
 
