@@ -11,12 +11,16 @@ A passage is a wall attachment. The canvas and image exports mask only the
 host wall polygon so the adjoining walls and junction fills stay intact.
 The cutout, hit area, and selection outline use the current host thickness.
 Room detection continues to use the wall centerline. Doors and windows paint
-above passages and take priority when clicking an overlap.
+above passages and take priority where their geometry overlaps. Hit tolerance
+applies after checking the actual opening shapes, so exposed passage spans
+remain selectable.
 
 A passage anywhere in the undo timeline moves autosaves to keys reserved for
-passage-capable editors. Preview and live drafts use separate keys. A passage
-draft found in the old shared slot is copied to preview recovery storage before
-the shared slot is cleared, so an existing live draft can load safely.
+passage-capable editors. Preview and live drafts use separate keys. Each tab
+keeps the storage destination of its loaded draft, including after an edit
+clears the last passage from Redo. Before replacing a legacy shared or fixture
+save, copy any passage history to protected storage. Keep distinct recovered
+saves in order so reopening the preview loads the latest recovery.
 
 ## Clear wall and opening drafts on tool changes
 

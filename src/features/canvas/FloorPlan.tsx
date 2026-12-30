@@ -1306,19 +1306,20 @@ export function FloorPlan() {
       }
 
       // A direct selection highlight sits above the opening geometry.
-      const hitsOpening = (item: Item) => {
-        const wall = wallsById.get(item.wallAttach.wallId);
-        return wall && hitItem(world, item, wall);
-      };
-      // Doors and windows paint above the passage cutouts in the wall layer.
+      const findOpening = (passage: boolean, tolerance?: number) =>
+        plan.items.findLast((item) => {
+          if ((item.type === "passage") !== passage) return false;
+          const wall = wallsById.get(item.wallAttach.wallId);
+          return wall && hitItem(world, item, wall, tolerance);
+        });
+      // Doors and windows paint above passage cutouts. Check both shapes
+      // before a nearby opening can claim the click via hit tolerance.
       const hitI =
         !hitHighlight &&
-        (plan.items.findLast(
-          (item) => item.type !== "passage" && hitsOpening(item),
-        ) ??
-          plan.items.findLast(
-            (item) => item.type === "passage" && hitsOpening(item),
-          ));
+        (findOpening(false, 0) ??
+          findOpening(true, 0) ??
+          findOpening(false) ??
+          findOpening(true));
       if (hitI) {
         if (!selectedItems.has(hitI.id) || !selectedCabinets.size)
           selectItem(hitI.id, additive);

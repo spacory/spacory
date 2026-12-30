@@ -342,17 +342,15 @@ describe("FloorPlan touch gestures", () => {
         wallAttach: { wallId: "host", offset: 140, length: 80 },
         props: {},
       },
+      {
+        id: "passage",
+        type: "passage",
+        thickness: 18,
+        wallAttach: { wallId: "host", offset: 140, length: 85 },
+        props: {},
+      },
     ];
     setupEditor({ plan, tool: "select" });
-    fireEvent.click(openToolMenu("Openings", "Passage"));
-    down(1, 80, 100);
-    up(1, 80, 100);
-    down(1, 300, 100);
-    up(1, 300, 100);
-    const [, passage] = useApp.getState().plan.items;
-    expect(passage.type).toBe("passage");
-
-    fireEvent.click(screen.getByRole("button", { name: "Select" }));
     const width = () =>
       screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" }).value;
     down(1, 180, 100);
@@ -360,10 +358,10 @@ describe("FloorPlan touch gestures", () => {
     expect(useApp.getState().selectedItems).toEqual(new Set(["window"]));
     expect(width()).toBe("80");
 
-    down(1, 260, 100);
-    up(1, 260, 100);
-    expect(useApp.getState().selectedItems).toEqual(new Set([passage.id]));
-    expect(width()).toBe("220");
+    down(1, 223, 100);
+    up(1, 223, 100);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["passage"]));
+    expect(width()).toBe("85");
   });
 
   it.each([

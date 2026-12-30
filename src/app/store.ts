@@ -84,11 +84,10 @@ import { throttle } from "../util/throttle";
 import {
   commit as commitHistory,
   createHistory,
-  type History,
   redo as redoHistory,
   undo as undoHistory,
 } from "./history";
-import { loadPersistedHistory, savePersistedHistory } from "./persistence";
+import { loadPersistedDraft, savePersistedHistory } from "./persistence";
 import { newPlanId, planEntityIds, planIdAllocator } from "./planIds";
 import { isPlanLabelText } from "./planLabel";
 import { isRoomNameTooLong, MAX_ROOM_NAME_LENGTH } from "./roomName";
@@ -421,12 +420,14 @@ export function selectOpeningForProperties(state: AppState): Item | undefined {
 
 // Diff-based undo history (see history.ts). Rehydrate the autosaved history on
 // startup; else start fresh. Reassigned wholesale on each mutation.
-let history: History =
-  loadPersistedHistory() ?? createHistory(createInitialPlan());
+let { history, source } = loadPersistedDraft() ?? {
+  history: createHistory(createInitialPlan()),
+  source: { kind: "shared" },
+};
 
 /** Autosave the whole undo/redo history after every history mutation. */
 function persist() {
-  savePersistedHistory(history);
+  source = savePersistedHistory(history, source) ?? source;
 }
 
 function mountedObjects(plan: Plan): WallMountedObject[] {
