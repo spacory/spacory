@@ -1,23 +1,20 @@
 import type { Outline } from "@app/schema";
 import { useApp } from "@app/store";
 import { getOpeningRect } from "@geometry/itemGeometry";
-import { computeWallGeometry, polygonToPoints } from "@geometry/junction";
-import { useMemo } from "react";
+import { polygonToPoints, type WallGeometry } from "@geometry/junction";
 import { OutlineStroke } from "./OutlinesLayer";
 
 export function SelectionLayer({
   outlinePreview,
+  polygons,
 }: {
   outlinePreview?: Outline;
+  polygons: WallGeometry["walls"];
 }) {
   const plan = useApp((s) => s.plan);
   const selW = useApp((s) => s.selectedWalls);
   const selI = useApp((s) => s.selectedItems);
   const selectedOutlines = useApp((s) => s.selectedOutlines);
-  const { walls: polygons } = useMemo(
-    () => computeWallGeometry(plan.walls),
-    [plan.walls],
-  );
 
   return (
     <g data-layer="selection">
@@ -45,6 +42,7 @@ export function SelectionLayer({
         const { x, y, width, height, angleDeg, cx, cy } = getOpeningRect(
           i,
           wall,
+          polygons.get(wall.id),
         );
         return (
           <rect

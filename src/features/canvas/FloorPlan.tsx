@@ -56,6 +56,7 @@ import {
   translateFixtureGroup,
 } from "@geometry/fixtures";
 import { hitConnectionPoint, hitItem, hitWall } from "@geometry/hit";
+import { getOpeningRect } from "@geometry/itemGeometry";
 import {
   computeWallGeometry,
   paintedWallPolygons,
@@ -105,12 +106,7 @@ import {
   stairHandleRadius,
   stairIntersectsRect,
 } from "@geometry/stairs";
-import {
-  findNearestWall,
-  getPointOnWall,
-  getWallAngle,
-  getWallLength,
-} from "@geometry/wall";
+import { findNearestWall, getPointOnWall, getWallLength } from "@geometry/wall";
 import { wallDimensions } from "@geometry/wallDimensions";
 import { createPlanLabelMeasurer } from "@ui/planLabelMeasurer";
 import { createRoomLabelMeasurer } from "@ui/roomLabelMeasurer";
@@ -1310,7 +1306,16 @@ export function FloorPlan() {
         plan.items.findLast((item) => {
           if ((item.type === "passage") !== passage) return false;
           const wall = wallsById.get(item.wallAttach.wallId);
-          return wall && hitItem(world, item, wall, tolerance);
+          return (
+            wall &&
+            hitItem(
+              world,
+              item,
+              wall,
+              tolerance,
+              wallGeometry.walls.get(wall.id),
+            )
+          );
         });
       // Doors and windows paint above passage cutouts. Check both shapes
       // before a nearby opening can claim the click via hit tolerance.
@@ -2126,16 +2131,22 @@ export function FloorPlan() {
     const wall = opening.host;
     const a = Math.min(opening.startOffset, opening.currentOffset);
     const b = Math.max(opening.startOffset, opening.currentOffset);
-    const mid = (a + b) / 2;
-    const c = getPointOnWall(wall, mid);
-    const angle = getWallAngle(wall);
+    const { x, y, width, height, angleDeg, cx, cy } = getOpeningRect(
+      {
+        type: opening.type,
+        thickness: opening.thickness,
+        wallAttach: { wallId: wall.id, offset: a, length: b - a },
+      },
+      wall,
+      wallGeometry.walls.get(wall.id),
+    );
     return (
       <rect
-        x={c.x - (b - a) / 2}
-        y={c.y - opening.thickness / 2}
-        width={Math.max(2, b - a)}
-        height={opening.thickness}
-        transform={`rotate(${(angle * 180) / Math.PI}, ${c.x}, ${c.y})`}
+        x={x}
+        y={y}
+        width={Math.max(2, width)}
+        height={height}
+        transform={`rotate(${angleDeg}, ${cx}, ${cy})`}
         fill="none"
         stroke="var(--sp-accent)"
         strokeDasharray="6 4"
@@ -2226,7 +2237,10 @@ export function FloorPlan() {
             hiddenIds={hiddenFixtureIds}
           />
           <DimensionsLayer dimensions={dimensions} scale={view.scale} />
-          <SelectionLayer outlinePreview={editedOutline} />
+          <SelectionLayer
+            outlinePreview={editedOutline}
+            polygons={wallGeometry.walls}
+          />
           {tool === "select" && focusedRoomOutline && (
             <RoomFocusLayer outline={focusedRoomOutline} />
           )}

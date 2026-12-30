@@ -10,7 +10,7 @@ import {
   type WindowItem,
 } from "@app/schema";
 import { pointsEqual } from "./connectivity";
-import type { WallGeometry } from "./junction";
+import type { WallGeometry, WallQuad } from "./junction";
 import { OPENING_PAINT_PADDING } from "./opening";
 import {
   getPointOnWall,
@@ -51,14 +51,45 @@ export interface DoorGeometry {
 
 export const DOOR_HINGE_RADIUS = 3;
 
-export function getOpeningRect(item: Item, wall: Wall): OpeningRect {
+function fitPassageOffset(
+  wall: Wall,
+  [aLeft, bLeft, bRight, aRight]: WallQuad,
+  offset: number,
+  length: number,
+): number {
+  const starts = [aLeft, aRight].map((p) => projectPointToWall(p, wall).offset);
+  const ends = [bLeft, bRight].map((p) => projectPointToWall(p, wall).offset);
+  let start = Math.max(...starts);
+  let end = Math.min(...ends);
+  // A short, skewed wall may have no span that covers both faces.
+  if (start >= end) {
+    start = Math.min(...starts);
+    end = Math.max(...ends);
+  }
+  const last = end - length;
+  // Fit within the painted span. A wider opening can cover the whole span.
+  return Math.max(
+    Math.min(start, last),
+    Math.min(offset, Math.max(start, last)),
+  );
+}
+
+export function getOpeningRect(
+  item: Pick<Item, "type" | "wallAttach" | "thickness">,
+  wall: Wall,
+  polygon?: WallQuad,
+): OpeningRect {
   const { offset, length } = item.wallAttach;
+  const start =
+    item.type === "passage" && polygon
+      ? fitPassageOffset(wall, polygon, offset, length)
+      : offset;
   const thickness =
     item.type === "passage"
       ? wall.thickness + OPENING_PAINT_PADDING
       : item.thickness;
   const angle = getWallAngle(wall);
-  const c = getPointOnWall(wall, offset + length / 2);
+  const c = getPointOnWall(wall, start + length / 2);
   return {
     x: c.x - length / 2,
     y: c.y - thickness / 2,
@@ -122,7 +153,10 @@ export function getPassageMasks(
       };
       masks.set(wallId, mask);
     }
-    mask.cutouts.push({ id: item.id, rect: getOpeningRect(item, wall) });
+    mask.cutouts.push({
+      id: item.id,
+      rect: getOpeningRect(item, wall, polygon),
+    });
   }
   return masks;
 }

@@ -9,7 +9,10 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 
 A passage is a wall attachment. The canvas and image exports mask only the
 host wall polygon so the adjoining walls and junction fills stay intact.
-The cutout, hit area, and selection outline use the current host thickness.
+The cutout, draft preview, hit area, and selection outline share the rendered
+geometry. Fit the cutout inside the painted host when a junction trims an
+endpoint, so a short passage still opens a gap at the junction. The saved
+offset and width continue to refer to the wall centerline.
 Room detection continues to use the wall centerline. Doors and windows paint
 above passages and take priority where their geometry overlaps. Hit tolerance
 applies after checking the actual opening shapes, so exposed passage spans

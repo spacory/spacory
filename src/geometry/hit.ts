@@ -1,5 +1,6 @@
 import type { Item, Point, Wall } from "@app/schema";
 import { getOpeningRect } from "./itemGeometry";
+import type { WallQuad } from "./junction";
 import { getWallAngle } from "./wall";
 
 export function nearestPointOnSegment(p: Point, a: Point, b: Point): Point {
@@ -28,13 +29,19 @@ export function hitConnectionPoint(p: Point, point: Point, tolerance = 10) {
   return Math.hypot(p.x - point.x, p.y - point.y) <= tolerance;
 }
 
-export function hitItem(p: Point, item: Item, wall: Wall, tolerance = 6) {
+export function hitItem(
+  p: Point,
+  item: Item,
+  wall: Wall,
+  tolerance = 6,
+  polygon?: WallQuad,
+) {
   // Transform point to the wall’s local space: X along wall, Y across wall
   const angle = getWallAngle(wall);
   const cos = Math.cos(-angle),
     sin = Math.sin(-angle);
 
-  const { cx, cy, width, height } = getOpeningRect(item, wall);
+  const { cx, cy, width, height } = getOpeningRect(item, wall, polygon);
 
   // translate to rect center, then rotate inverse
   const dx = p.x - cx,

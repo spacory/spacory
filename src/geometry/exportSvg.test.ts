@@ -112,6 +112,38 @@ describe("buildExportSvg", () => {
     expect(markup).toContain('<g data-layer="items"></g>');
   });
 
+  it.each([
+    { from: 0, to: 300, offset: 0, rotation: 90 },
+    { from: 300, to: 0, offset: 295, rotation: -90 },
+  ])("cuts a 5 cm gap just inside a trimmed T-junction cap (wall starts at $from)", ({
+    from,
+    to,
+    offset,
+    rotation,
+  }) => {
+    const walls = [
+      wall(0, 0, 200, 0, 10, "left"),
+      wall(200, 0, 400, 0, 10, "right"),
+      wall(200, from, 200, to, 10, "partition"),
+    ];
+    const { markup } = buildExportSvg(
+      planOf(walls, [
+        {
+          id: "passage",
+          type: "passage",
+          wallAttach: { wallId: "partition", offset, length: 5 },
+          thickness: 18,
+          props: {},
+        },
+      ]),
+    );
+
+    expect(markup).toContain(
+      `<rect x="197.5" y="-1.5" width="5" height="18" transform="rotate(${rotation}, 200, 7.5)" fill="black" />`,
+    );
+    expect(markup.match(/<polygon [^>]+ mask="[^"]+" \/>/g)).toHaveLength(1);
+  });
+
   it("draws and frames a wall-backed basin beyond the angled wall footprint", () => {
     const { markup, width, height } = buildExportSvg({
       ...planOf([wall(0, 0, 100, 100)]),

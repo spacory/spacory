@@ -331,6 +331,51 @@ describe("FloorPlan touch gestures", () => {
     expect(items()).toEqual([resized]);
   });
 
+  it("paints and selects a minimum-width passage at the trimmed end of a T-junction", () => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(0, 100, 200, 100, "left"),
+      wall(200, 100, 400, 100, "right"),
+      wall(200, 100, 200, 300, "partition"),
+    ];
+    setupEditor({ plan, tool: "select" });
+    fireEvent.click(openToolMenu("Openings", "Passage"));
+    down(1, 200, 102);
+    up(1, 200, 102);
+    down(1, 200, 102);
+    up(1, 200, 102);
+
+    const editorPlan = useApp.getState().plan;
+    expect(editorPlan.items).toMatchObject([
+      {
+        type: "passage",
+        wallAttach: { wallId: "partition", offset: 0, length: 5 },
+      },
+    ]);
+    const layer = canvas.querySelector('[data-layer="walls"]')!;
+    const host = layer.querySelectorAll("polygon[mask]");
+    expect(host).toHaveLength(1);
+    expect(host[0].getAttribute("points")).toBe(
+      "195,105 195,300 205,300 205,105",
+    );
+    const gap = layer.querySelector('mask rect[fill="black"]')!;
+    const transform = "rotate(90, 200, 107.5)";
+    expect(gap.getAttribute("width")).toBe("5");
+    expect(gap.getAttribute("transform")).toBe(transform);
+    expect(buildExportSvg(editorPlan).markup).toContain(
+      `width="5" height="18" transform="${transform}" fill="black"`,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    down(1, 200, 107.5);
+    up(1, 200, 107.5);
+    const selection = canvas.querySelector('[data-layer="selection"] rect');
+    expect(selection?.getAttribute("transform")).toBe(transform);
+    expect(
+      screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" }).value,
+    ).toBe("5");
+  });
+
   it("selects a window drawn over a passage and can still select the clear span", () => {
     const plan = createInitialPlan();
     plan.walls = [wall(0, 100, 400, 100, "host")];
