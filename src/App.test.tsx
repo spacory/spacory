@@ -229,7 +229,16 @@ describe("App shell", () => {
         stale ? null : shared,
       );
       if (stale) localStorage.setItem(HISTORY_STORAGE_KEY, shared);
-      if (scenario === "quota is lifted") quota = Infinity;
+      if (scenario === "quota is lifted") {
+        const { plan, projectRevision } = preview.getState();
+        quota = Infinity;
+        fireEvent(window, new Event("focus"));
+        expect(preview.getState().plan).toBe(plan);
+        expect(preview.getState().projectRevision).toBe(projectRevision);
+        expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(900);
+        expect(localStorage.getItem(recoveredKey)).toBe(fixture);
+        expect(localStorage.getItem(`${recoveredKey}.shared`)).toBe(shared);
+      }
 
       const editor = preview.getState();
       act(() => {

@@ -31,6 +31,11 @@ function historyTool(name: "undo" | "redo") {
             ok: false,
             error: "Confirm or cancel the stair landing and try again.",
           };
+        if (before.pendingOpeningHistoryActions)
+          return {
+            ok: false,
+            error: "Wait for the opening to finish saving and try again.",
+          };
         if (before.hasCanvasPointer)
           return {
             ok: false,

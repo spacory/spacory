@@ -425,6 +425,7 @@ export function FloorPlan() {
     if (openingSaveFrame.current === null) return;
     cancelAnimationFrame(openingSaveFrame.current);
     openingSaveFrame.current = null;
+    useApp.getState().finishOpeningSave(false);
   }, []);
   useEffect(() => cancelOpeningSave, [cancelOpeningSave]);
   const [dragging, setDragging] = useState<boolean>(false);
@@ -919,7 +920,9 @@ export function FloorPlan() {
   };
 
   const commitOpening = (draft: Opening, offset: number, length: number) => {
-    if (!useApp.getState().plan.walls.includes(draft.host)) {
+    if (openingSaveFrame.current !== null) return;
+    const state = useApp.getState();
+    if (!state.plan.walls.includes(draft.host)) {
       setOpening(null);
       return;
     }
@@ -930,17 +933,23 @@ export function FloorPlan() {
     });
     // Give the finalized preview a paint before synchronous plan preparation
     // and localStorage work. The preview stays mounted for the whole write.
+    state.startOpeningSave();
     openingSaveFrame.current = requestAnimationFrame(() => {
       openingSaveFrame.current = requestAnimationFrame(() => {
         openingSaveFrame.current = null;
-        const result = placeOpening(draft.host, draft.type, offset, length);
-        const state = useApp.getState();
-        state.setOpeningEditError(
-          result.ok || result.error === AUTOSAVE_FAILURE
-            ? null
-            : { message: result.error },
-        );
-        setOpening(null);
+        let placed = false;
+        try {
+          const result = placeOpening(draft.host, draft.type, offset, length);
+          placed = result.ok;
+          state.setOpeningEditError(
+            result.ok || result.error === AUTOSAVE_FAILURE
+              ? null
+              : { message: result.error },
+          );
+        } finally {
+          setOpening(null);
+          state.finishOpeningSave(placed);
+        }
       });
     });
   };

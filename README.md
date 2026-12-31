@@ -123,7 +123,8 @@ connected room structures.
   drag or arrow keys, delete, nudge thickness. Drag a junction to move every
   wall meeting there, or pull a single wall's endpoint back out of a junction
 - 🔄 **Undo / redo** — history **survives a page refresh** with up to 500 Undo
-  steps. If browser storage runs low, autosave drops the oldest Undo steps first.
+  steps. If browser storage runs low, autosave keeps the newest Undo steps
+  that fit and uses any remaining space for Redo.
 - ♻️ **Autosave** — the working plan and the viewport (pan/zoom) are persisted to
   `localStorage` and restored on reload. Returning to a tab loads the latest
   saved plan and Undo history. If an edit cannot be saved, the editor shows an

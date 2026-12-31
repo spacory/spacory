@@ -363,6 +363,11 @@ function activeRecordUnchanged(
   }
 }
 
+function knownSharedText(source?: DraftSource | null): string | undefined {
+  // Recovering a shared copy the tab already saw leaves its fixture draft active.
+  return source?.sharedText === source?.text ? undefined : source?.sharedText;
+}
+
 /** Rehydrate the current draft. Legacy keys are handled here, at the boundary. */
 export function loadPersistedDraft(
   source?: DraftSource | null,
@@ -372,7 +377,7 @@ export function loadPersistedDraft(
   const preview = isPreviewEditor();
   return activeRecordUnchanged(storage, passageHistoryKey(preview), source)
     ? null
-    : readDraft(storage, preview);
+    : readDraft(storage, preview, knownSharedText(source));
 }
 
 function readDraft(
@@ -456,8 +461,7 @@ export function savePersistedHistory(
   try {
     let current = source;
     if (!activeRecordUnchanged(storage, activeKey, source)) {
-      const knownShared =
-        source?.sharedText === source?.text ? undefined : source?.sharedText;
+      const knownShared = knownSharedText(source);
       const loaded = readDraft(storage, preview, knownShared);
       if (
         source !== undefined &&
@@ -517,28 +521,45 @@ function writeHistory(
   const full = write(history);
   if (full) return full;
 
-  // Past and future both store the nearest step at the end. Probe smaller
-  // suffixes so an unusually long timeline takes only logarithmically many
-  // writes. Failed setItem calls leave the previous successful value intact.
-  let saved: PersistedDraft | null = null;
-  let low = 0;
-  let high = history.past.length + history.future.length - 1;
-  while (low <= high) {
-    const count = Math.floor((low + high) / 2);
-    const redo = Math.min(history.future.length, count);
-    const attempt = write({
-      present: history.present,
-      past: history.past.slice(history.past.length - (count - redo)),
-      future: history.future.slice(history.future.length - redo),
-    });
-    if (attempt) {
-      saved = attempt;
-      low = count + 1;
-    } else {
-      high = count - 1;
+  const fitSuffix = (
+    candidate: History,
+    stack: "past" | "future",
+    saved: PersistedDraft | null = null,
+  ) => {
+    const steps = candidate[stack];
+    let low = saved ? 1 : 0;
+    // The full stack was already tried.
+    let high = steps.length - 1;
+    while (low <= high) {
+      const count = Math.floor((low + high) / 2);
+      const attempt = write({
+        ...candidate,
+        [stack]: steps.slice(steps.length - count),
+      });
+      if (attempt) {
+        saved = attempt;
+        low = count + 1;
+      } else {
+        high = count - 1;
+      }
     }
-  }
-  return saved;
+    return saved;
+  };
+
+  // Both stacks store the nearest step at the end. Keep the longest Undo
+  // suffix first, then use any remaining space for the nearest Redo steps.
+  const undoOnly = { ...history, future: [] };
+  const withUndo =
+    (history.future.length ? write(undoOnly) : null) ??
+    fitSuffix(undoOnly, "past");
+  if (!withUndo || !history.future.length) return withUndo;
+
+  const withRedo = { ...withUndo.history, future: history.future };
+  return (
+    (withUndo.history.past.length < history.past.length
+      ? write(withRedo)
+      : null) ?? fitSuffix(withRedo, "future", withUndo)
+  );
 }
 
 function removeHistory(storage: Storage, key: string, expected?: string) {

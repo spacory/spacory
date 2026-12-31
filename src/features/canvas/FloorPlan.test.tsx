@@ -314,6 +314,79 @@ describe("FloorPlan touch gestures", () => {
     }
   });
 
+  it.each([
+    "shortcut",
+    "toolbar",
+    "failed write",
+  ] as const)("keeps Undo ordered with a pending opening save via %s", async (trigger) => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    setupEditor({ plan, tool: "window" });
+    act(() => useApp.getState().setMeasurementSystem("imperial"));
+    const prior = loadPersistedHistory();
+
+    down(1, 100, 100);
+    up(1, 100, 100);
+    down(1, 200, 100);
+    up(1, 200, 100);
+
+    if (trigger === "toolbar") {
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    } else {
+      fireEvent.keyDown(document.body, { key: "z", ctrlKey: true });
+    }
+    expect(loadPersistedHistory()).toEqual(prior);
+
+    const write =
+      trigger === "failed write"
+        ? vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+            throw new DOMException("Full", "QuotaExceededError");
+          })
+        : null;
+    try {
+      await finishOpeningSave();
+    } finally {
+      write?.mockRestore();
+    }
+    expect(useApp.getState().plan.items).toEqual([]);
+    expect(useApp.getState().plan.meta.measurementSystem).toBe("imperial");
+
+    if (trigger === "failed write") {
+      expect(loadPersistedHistory()).toEqual(prior);
+      expect(screen.getByRole("alert").textContent).toMatch(/Autosave failed/);
+      fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+      expect(useApp.getState().plan.meta.measurementSystem).toBe("metric");
+    } else {
+      expect(loadPersistedHistory()?.future).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+      expect(useApp.getState().plan.items[0]?.type).toBe("window");
+      expect(loadPersistedHistory()?.present.items).toHaveLength(1);
+    }
+  });
+
+  it("discards queued Undo when the plan is replaced before placement saves", async () => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    setupEditor({ plan, tool: "window" });
+    down(1, 100, 100);
+    up(1, 100, 100);
+    down(1, 200, 100);
+    up(1, 200, 100);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+
+    act(() => {
+      useApp.getState().loadPlan(createInitialPlan());
+      useApp.getState().addWall(wall(0, 300, 400, 300, "replacement"));
+    });
+    await finishOpeningSave();
+    expect(useApp.getState().plan.walls.map(({ id }) => id)).toEqual([
+      "replacement",
+    ]);
+    expect(useApp.getState().plan.items).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(useApp.getState().plan.walls).toEqual([]);
+  });
+
   it("normalizes imported partition junctions when the user places a door", async () => {
     const plan = enclosedPlan();
     plan.walls.push(wall(200, 0, 200, 300, "partition"));

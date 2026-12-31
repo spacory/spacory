@@ -1285,6 +1285,39 @@ describe("graceful degradation", () => {
     expect(reloaded.past).toEqual(next.past.slice(-2));
     expect(undo(undo(reloaded)).present.walls[0].b.x).toBe(300);
   });
+
+  it.each([
+    true,
+    false,
+  ])("keeps the nearest Redo under quota only when the nearest Undo does not fit (Undo fits: %s)", (undoFits) => {
+    const current = planNamed("Current", 200);
+    const longName = "x".repeat(4096);
+    const before = planNamed(undoFits ? "Before" : longName, 100);
+    const after = planNamed(undoFits ? longName : "After", 300);
+    const original = commit(commit(createHistory(before), current), after);
+    const storage = makeStorage();
+    vi.stubGlobal("localStorage", storage);
+    savePersistedHistory(original);
+    const loaded = loadPersistedDraft()!;
+    const next = undo(loaded.history);
+    const envelope = JSON.parse(loaded.source.text);
+    const quota = JSON.stringify({ ...envelope, ...next, past: [] }).length;
+    const setItem = storage.setItem;
+    vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      if (value.length > quota)
+        throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    });
+
+    expect(savePersistedHistory(next, loaded.source).status).toBe("saved");
+    const reloaded = loadPersistedHistory()!;
+    expect(reloaded.present.walls[0].b.x).toBe(200);
+    expect(reloaded.past).toEqual(undoFits ? next.past : []);
+    expect(reloaded.future).toEqual(undoFits ? [] : next.future);
+    expect(
+      (undoFits ? undo(reloaded) : redo(reloaded)).present.walls[0].b.x,
+    ).toBe(undoFits ? 100 : 300);
+  });
 });
 
 it("keeps the measurement-system timeline usable after a refresh", () => {

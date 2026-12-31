@@ -166,6 +166,7 @@ type EditResult<T extends object = Record<never, never>> =
   | { ok: false; error: string };
 
 type OpeningEditError = { message: string; openingId?: string };
+type HistoryAction = "undo" | "redo";
 
 type FixtureResizePreview = ReturnType<typeof previewFixtureResize>;
 
@@ -318,6 +319,9 @@ interface AppState {
   setWallLengthEdit: (edit: WallLengthEdit | null) => void;
   setSelectedWallLength: (length: number, anchor?: WallResizeAnchor) => void;
   openingEditError: OpeningEditError | null;
+  pendingOpeningHistoryActions: HistoryAction[] | null;
+  startOpeningSave: () => void;
+  finishOpeningSave: (placed: boolean) => void;
   setOpeningEditError: (error: OpeningEditError | null) => void;
   setSelectedOpeningWidth: (width: number) => void;
   toggleSelectedDoorHingeEdge: () => void;
@@ -1451,8 +1455,16 @@ function replacePlanState(state: AppState): Partial<AppState> {
   };
 }
 
-function stepHistory(step: typeof undoHistory) {
-  const next = step(history);
+function stepHistory(action: HistoryAction) {
+  const { pendingOpeningHistoryActions } = useApp.getState();
+  if (pendingOpeningHistoryActions) {
+    // Apply history actions after the placement they followed has been saved.
+    useApp.setState({
+      pendingOpeningHistoryActions: [...pendingOpeningHistoryActions, action],
+    });
+    return;
+  }
+  const next = action === "undo" ? undoHistory(history) : redoHistory(history);
   if (next === history || !persist(next)) return;
   const state = useApp.getState();
   const { present } = history;
@@ -2639,6 +2651,17 @@ export const useApp = create<AppState>((set, get) => ({
     );
   },
   openingEditError: null,
+  pendingOpeningHistoryActions: null,
+  startOpeningSave: () => set({ pendingOpeningHistoryActions: [] }),
+  finishOpeningSave: (placed) => {
+    const { pendingOpeningHistoryActions, projectRevision } = get();
+    set({ pendingOpeningHistoryActions: null });
+    if (!placed || !pendingOpeningHistoryActions) return;
+    for (const action of pendingOpeningHistoryActions) {
+      if (get().projectRevision !== projectRevision) break;
+      stepHistory(action);
+    }
+  },
   setOpeningEditError: (openingEditError) => set({ openingEditError }),
   setSelectedOpeningWidth: (width) => {
     const { selectedItems, updateOpening, setOpeningEditError } = get();
@@ -2710,8 +2733,8 @@ export const useApp = create<AppState>((set, get) => ({
     applyThemeAttr(m);
     set({ themeMode: m });
   },
-  undo: () => stepHistory(undoHistory),
-  redo: () => stepHistory(redoHistory),
+  undo: () => stepHistory("undo"),
+  redo: () => stepHistory("redo"),
   marquee: null,
   setMarquee: (m) => set({ marquee: m }),
   loadPlan: (plan) => {

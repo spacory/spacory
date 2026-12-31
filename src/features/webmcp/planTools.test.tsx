@@ -1805,6 +1805,45 @@ it.each([
   );
 });
 
+it("asks WebMCP clients to retry Undo while an opening is waiting to save", async () => {
+  const { registered } = installBrowserContext();
+  const state = useApp.getState();
+  state.addWall(wall);
+  state.setTool("window");
+  render(<App />);
+  const canvas = gestureCanvas();
+  const getPlanVersion = () =>
+    (registered.get("get_plan")!.execute({}) as { planVersion: string })
+      .planVersion;
+  const planVersion = getPlanVersion();
+  const undo = registered.get("undo")!.execute;
+
+  canvasPointer(canvas, "pointerdown", 1, 120, 80);
+  canvasPointer(canvas, "pointerup", 1, 120, 80);
+  canvasPointer(canvas, "pointerdown", 1, 220, 80);
+  canvasPointer(canvas, "pointerup", 1, 220, 80);
+  expect(undo({ planVersion })).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("finish saving"),
+  });
+  expect(getPlanVersion()).toBe(planVersion);
+
+  await act(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
+  expect(useApp.getState().plan.items[0]?.type).toBe("window");
+  act(() =>
+    expect(undo({ planVersion: getPlanVersion() })).toMatchObject({
+      ok: true,
+      action: "undo",
+    }),
+  );
+  expect(useApp.getState().plan.items).toEqual([]);
+  expect(useApp.getState().plan.walls).toHaveLength(1);
+});
+
 it("reports an autosave failure when Undo cannot be committed", () => {
   const state = useApp.getState();
   state.addWall(wall);
