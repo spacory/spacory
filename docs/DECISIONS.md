@@ -5,6 +5,15 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 
 ---
 
+## Replace compatible legacy autosaves under quota
+
+When a separate autosave record cannot fit, replace the loaded live or preview
+fixture record in place. Live can also replace a loaded shared record and mark
+it as live-only so preview recovery cannot take ownership of the edited draft.
+The next successful save to protected storage removes the marked shared record.
+If the loaded or proposed plan, Undo, or Redo contains a passage, require
+protected storage because older editors can still overwrite legacy keys.
+
 ## Render open passages from the host wall thickness
 
 A passage is a wall attachment. The canvas and image exports mask only the

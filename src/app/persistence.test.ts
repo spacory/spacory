@@ -225,6 +225,116 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(distinct);
   });
 
+  it.each([
+    [
+      "preview fixture",
+      true,
+      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+      PREVIEW_PASSAGE_HISTORY_STORAGE_KEY,
+    ],
+    ["live shared", false, HISTORY_STORAGE_KEY, PASSAGE_HISTORY_STORAGE_KEY],
+  ] as const)("replaces a legacy %s draft under quota without exposing it to the other editor", (_, preview, key, activeKey) => {
+    const livePath = "/spacory/";
+    const previewPath = "/spacory/preview/pr-206/";
+    const pathname = preview ? previewPath : livePath;
+    vi.stubGlobal("location", { pathname });
+    const initial = {
+      ...planNamed("Legacy draft", 420),
+      fixtures: [electrical],
+    };
+    const storage = localStorage;
+    const legacy = JSON.stringify({ format: 3, ...createHistory(initial) });
+    storage.setItem(key, legacy);
+
+    // The resized draft fits as a replacement, but there is no room for a
+    // second record or a temporary migration to a fixture key.
+    const setItem = storage.setItem;
+    const quota = legacy.length + 256;
+    const write = vi
+      .spyOn(storage, "setItem")
+      .mockImplementation((target, value) => {
+        const previous = storage.getItem(target)?.length ?? 0;
+        if (value.length + storage.getItem(key)!.length - previous > quota)
+          throw new DOMException("Full", "QuotaExceededError");
+        setItem(target, value);
+      });
+
+    const loaded = loadPersistedDraft()!;
+    expect(loaded.source.key).toBe(key);
+    const next = commit(loaded.history, {
+      ...initial,
+      walls: planNamed("", 650).walls,
+    });
+    expect(savePersistedHistory(next, loaded.source).status).toBe("saved");
+    const saved = storage.getItem(key);
+    expect(saved).not.toBe(legacy);
+    expect(storage.getItem(activeKey)).toBeNull();
+    const reloaded = loadPersistedHistory()!;
+    expect(reloaded.present.walls[0].b.x).toBe(650);
+    expect(reloaded.present.fixtures).toEqual([electrical]);
+    expect(undo(reloaded).present.walls[0].b.x).toBe(420);
+
+    write.mockRestore();
+    vi.stubGlobal("location", { pathname: preview ? livePath : previewPath });
+    expect(loadPersistedHistory()).toBeNull();
+    clearPersistedHistory();
+    expect(storage.getItem(key)).toBe(saved);
+
+    vi.stubGlobal("location", { pathname });
+    const current = loadPersistedDraft()!;
+    expect(
+      savePersistedHistory(undo(current.history), current.source).status,
+    ).toBe("saved");
+    expect(storage.getItem(key)).toBeNull();
+    expect(storage.getItem(activeKey)).not.toBeNull();
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(420);
+  });
+
+  it.each([
+    [false, FIXTURE_HISTORY_STORAGE_KEY, PASSAGE_HISTORY_STORAGE_KEY],
+    [
+      true,
+      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+      PREVIEW_PASSAGE_HISTORY_STORAGE_KEY,
+    ],
+  ] as const)("requires protected storage for passages in every history direction (preview: %s)", (preview, key, activeKey) => {
+    vi.stubGlobal("location", {
+      pathname: preview ? "/spacory/preview/pr-206/" : "/spacory/",
+    });
+    const initial = {
+      ...planNamed("Legacy fixture draft", 420),
+      fixtures: [electrical],
+    };
+    const legacy = JSON.stringify({ format: 3, ...createHistory(initial) });
+    const storage = localStorage;
+    storage.setItem(key, legacy);
+    const loaded = loadPersistedDraft()!;
+    const setItem = storage.setItem;
+    const write = vi
+      .spyOn(storage, "setItem")
+      .mockImplementation((target, value) => {
+        if (storage.getItem(target) === null)
+          throw new DOMException("Full", "QuotaExceededError");
+        setItem(target, value);
+      });
+    const placed = commit(loaded.history, { ...initial, items: [passage] });
+    const removed = commit(placed, initial);
+    const undone = undo(placed);
+    for (const history of [placed, removed, undone]) {
+      expect(savePersistedHistory(history, loaded.source).status).toBe(
+        "failed",
+      );
+      expect(storage.getItem(key)).toBe(legacy);
+    }
+
+    write.mockRestore();
+    expect(savePersistedHistory(placed, loaded.source).status).toBe("saved");
+    expect(storage.getItem(activeKey)).not.toBeNull();
+    // An old tab can still write its fixture key after the retry.
+    storage.setItem(key, legacy);
+    expect(loadPersistedHistory()?.present.items).toEqual([passage]);
+  });
+
   it("preserves the patch order when saving a legacy format 4 draft", () => {
     localStorage.setItem(
       HISTORY_STORAGE_KEY,

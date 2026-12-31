@@ -21,6 +21,11 @@ const HISTORY_FORMAT = 3;
 const PREVIEW_HISTORY_FORMAT = 4;
 
 type FixtureSave = { key: string; revision: string | null };
+type LegacySaveMetadata = {
+  fixtureRevision?: string;
+  replacedFixtureSave?: FixtureSave;
+  liveOnly?: true;
+};
 
 function isPreviewEditor(): boolean {
   return /(?:^|\/)preview\/pr-\d+(?:\/|$)/.test(
@@ -40,13 +45,16 @@ function passageHistoryKey(preview: boolean): string {
     : PASSAGE_HISTORY_STORAGE_KEY;
 }
 
-function serializeHistory(history: History, fixtureRevision?: string): string {
+function serializeHistory(
+  history: History,
+  metadata: LegacySaveMetadata,
+): string {
   return JSON.stringify({
     format: HISTORY_FORMAT,
     toiletHistoryNormalized: true,
     // Recognize an active save even when a distinct legacy copy is added later.
     activePassageRecovery: true,
-    fixtureRevision,
+    ...metadata,
     ...history,
   });
 }
@@ -185,6 +193,7 @@ function readHistoryEnvelope(storage: Storage, key: string) {
         typeof raw.fixtureRevision === "string" ? raw.fixtureRevision : null,
       replacedFixtureSave: raw.replacedFixtureSave as FixtureSave | undefined,
       activePassageRecovery: raw.activePassageRecovery === true,
+      liveOnly: raw.liveOnly === true,
     };
   } catch {
     return null;
@@ -392,7 +401,8 @@ function readDraft(
     ? RECOVERED_PASSAGE_HISTORY_STORAGE_KEY
     : passageHistoryKey(false);
   const isolated = readStoredHistory(storage, key);
-  const shared = readStoredHistory(storage, HISTORY_STORAGE_KEY);
+  const sharedRecord = readStoredHistory(storage, HISTORY_STORAGE_KEY);
+  const shared = preview && sharedRecord?.liveOnly ? null : sharedRecord;
   const sharedPassage = shared && !supportsLegacyOpenings(shared.source);
   const pendingIsolated =
     isolated &&
@@ -416,7 +426,10 @@ function readDraft(
   if (preferred) return toDraft(preferred, sharedText);
   if (sharedPassage || !shared) return isolated && toDraft(isolated);
 
-  if (!historySupports(shared.source, "fixtures", hasLiveFixtures)) {
+  if (
+    !shared.liveOnly &&
+    !historySupports(shared.source, "fixtures", hasLiveFixtures)
+  ) {
     // A distinct fixture draft already occupies the destination.
     if (isolated && isolated.text !== shared.text) return toDraft(isolated);
     try {
@@ -462,9 +475,10 @@ export function savePersistedHistory(
   const activeKey = passageHistoryKey(preview);
   try {
     let current = source;
+    let loaded: PersistedDraft | null = null;
     if (!activeRecordUnchanged(storage, activeKey, source)) {
       const knownShared = knownSharedText(source);
-      const loaded = readDraft(storage, preview, knownShared);
+      loaded = readDraft(storage, preview, knownShared);
       if (
         source !== undefined &&
         loaded &&
@@ -496,18 +510,26 @@ export function savePersistedHistory(
         : activeKey;
     const draft = writeHistory(storage, key, history);
     if (draft) {
-      if (current?.key === fixtureHistoryKey(preview))
+      if (
+        current?.key === fixtureHistoryKey(preview) ||
+        (current?.key === HISTORY_STORAGE_KEY &&
+          readHistoryEnvelope(storage, current.key)?.liveOnly)
+      )
         removeHistory(storage, current.key, current.text);
       return { status: "saved", draft };
     }
 
-    // Replace the same live fixture record if there is no room for a copy.
+    // Older editors can overwrite legacy keys, so a passage draft needs a
+    // protected destination even when it would fit in the source record.
     if (
-      !preview &&
-      current?.key === FIXTURE_HISTORY_STORAGE_KEY &&
-      storage.getItem(current.key) === current.text
+      loaded &&
+      (loaded.source.key === fixtureHistoryKey(preview) ||
+        (!preview && loaded.source.key === HISTORY_STORAGE_KEY)) &&
+      storage.getItem(loaded.source.key) === loaded.source.text &&
+      supportsLegacyOpenings(loaded.history) &&
+      supportsLegacyOpenings(history)
     ) {
-      const replacement = writeHistory(storage, current.key, history);
+      const replacement = writeHistory(storage, loaded.source.key, history);
       if (replacement) return { status: "saved", draft: replacement };
     }
     return { status: "failed" };
@@ -521,14 +543,25 @@ function writeHistory(
   key: string,
   history: History,
 ): PersistedDraft | null {
-  // An older shared save can mark a previous fixture revision as replaced.
-  const fixtureRevision =
-    key === FIXTURE_HISTORY_STORAGE_KEY
-      ? (globalThis.crypto?.randomUUID?.() ?? uid("save"))
-      : undefined;
+  const metadata: LegacySaveMetadata = {};
+  if (
+    key === FIXTURE_HISTORY_STORAGE_KEY ||
+    key === PREVIEW_FIXTURE_HISTORY_STORAGE_KEY
+  ) {
+    // An older shared save can mark a previous fixture revision as replaced.
+    metadata.fixtureRevision = globalThis.crypto?.randomUUID?.() ?? uid("save");
+  }
+  if (key === HISTORY_STORAGE_KEY) {
+    // A live edit made in place belongs to live even if the quota later lifts.
+    metadata.liveOnly = true;
+    metadata.replacedFixtureSave = readHistoryEnvelope(
+      storage,
+      key,
+    )?.replacedFixtureSave;
+  }
   const write = (candidate: History) => {
     try {
-      const text = serializeHistory(candidate, fixtureRevision);
+      const text = serializeHistory(candidate, metadata);
       storage.setItem(key, text);
       return toDraft({ history: candidate, key, text });
     } catch {
@@ -603,7 +636,11 @@ export function clearPersistedHistory(): void {
       readHistoryEnvelope(storage, key) ||
       readHistoryEnvelope(storage, passageKey) ||
       readHistoryEnvelope(storage, RECOVERED_PASSAGE_HISTORY_STORAGE_KEY) ||
-      readHistoryEnvelope(storage, RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY)
+      readHistoryEnvelope(
+        storage,
+        RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY,
+      ) ||
+      readHistoryEnvelope(storage, HISTORY_STORAGE_KEY)?.liveOnly
     )
   ) {
     removeHistory(storage, HISTORY_STORAGE_KEY);
