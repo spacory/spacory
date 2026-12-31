@@ -1,4 +1,5 @@
 import { applyPatch, compare, type Operation } from "fast-json-patch";
+import { uid } from "../util/uid";
 import { type History, MAX_STEPS } from "./history";
 import { coercePlan } from "./io";
 import type { Plan } from "./schema";
@@ -39,12 +40,13 @@ function passageHistoryKey(preview: boolean): string {
     : PASSAGE_HISTORY_STORAGE_KEY;
 }
 
-function serializeHistory(history: History): string {
+function serializeHistory(history: History, fixtureRevision?: string): string {
   return JSON.stringify({
     format: HISTORY_FORMAT,
     toiletHistoryNormalized: true,
     // Recognize an active save even when a distinct legacy copy is added later.
     activePassageRecovery: true,
+    fixtureRevision,
     ...history,
   });
 }
@@ -493,10 +495,22 @@ export function savePersistedHistory(
         ? currentKey
         : activeKey;
     const draft = writeHistory(storage, key, history);
-    if (!draft) return { status: "failed" };
-    if (current?.key === fixtureHistoryKey(preview))
-      removeHistory(storage, current.key, current.text);
-    return { status: "saved", draft };
+    if (draft) {
+      if (current?.key === fixtureHistoryKey(preview))
+        removeHistory(storage, current.key, current.text);
+      return { status: "saved", draft };
+    }
+
+    // Replace the same live fixture record if there is no room for a copy.
+    if (
+      !preview &&
+      current?.key === FIXTURE_HISTORY_STORAGE_KEY &&
+      storage.getItem(current.key) === current.text
+    ) {
+      const replacement = writeHistory(storage, current.key, history);
+      if (replacement) return { status: "saved", draft: replacement };
+    }
+    return { status: "failed" };
   } catch {
     return { status: "failed" };
   }
@@ -507,9 +521,14 @@ function writeHistory(
   key: string,
   history: History,
 ): PersistedDraft | null {
+  // An older shared save can mark a previous fixture revision as replaced.
+  const fixtureRevision =
+    key === FIXTURE_HISTORY_STORAGE_KEY
+      ? (globalThis.crypto?.randomUUID?.() ?? uid("save"))
+      : undefined;
   const write = (candidate: History) => {
     try {
-      const text = serializeHistory(candidate);
+      const text = serializeHistory(candidate, fixtureRevision);
       storage.setItem(key, text);
       return toDraft({ history: candidate, key, text });
     } catch {

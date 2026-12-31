@@ -140,6 +140,91 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     );
   });
 
+  it("replaces a live legacy fixture autosave under quota and migrates it when space frees up", async () => {
+    vi.stubGlobal("location", { pathname: "/spacory/" });
+    const storage = localStorage;
+    const fixture = {
+      ...planNamed("Live fixture draft", 420),
+      fixtures: [electrical],
+    };
+    const legacy = JSON.stringify({
+      format: 3,
+      fixtureRevision: "newer-fixture",
+      ...commit(createHistory(planNamed("x".repeat(2048), 300)), fixture),
+    });
+    // The shared draft replaced an older fixture record without a revision.
+    const distinct = JSON.stringify({
+      format: 3,
+      replacedFixtureSave: { key: FIXTURE_HISTORY_STORAGE_KEY, revision: null },
+      ...createHistory(planNamed("Distinct shared draft", 300)),
+    });
+    const filler = "other";
+    storage.setItem(FIXTURE_HISTORY_STORAGE_KEY, legacy);
+    storage.setItem(HISTORY_STORAGE_KEY, distinct);
+    storage.setItem(filler, "x".repeat(4096));
+
+    const storedSize = (except?: string) => {
+      let size = 0;
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i)!;
+        if (key !== except) size += key.length + storage.getItem(key)!.length;
+      }
+      return size;
+    };
+    const quota = storedSize();
+    const setItem = storage.setItem;
+    vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      if (storedSize(key) + key.length + value.length > quota)
+        throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    });
+
+    vi.resetModules();
+    const { useApp } = await import("./store");
+    const editor = useApp.getState();
+    expect(editor.plan.walls[0].b.x).toBe(420);
+    editor.selectWall("w1");
+    editor.setSelectedWallLength(650, "a");
+
+    expect(useApp.getState().autosaveError).toBeNull();
+    expect(useApp.getState().plan.walls[0].b.x).toBe(650);
+    expect(storage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBeNull();
+    const saved = storage.getItem(FIXTURE_HISTORY_STORAGE_KEY);
+    expect(saved).not.toBe(legacy);
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(distinct);
+    expect(loadPersistedHistory()!.past).toHaveLength(1);
+
+    vi.resetModules();
+    const { useApp: reloaded } = await import("./store");
+    const lastSaved = reloaded.getState().plan;
+    expect(lastSaved.walls[0].b.x).toBe(650);
+    expect(lastSaved.fixtures).toEqual([electrical]);
+
+    // Even the plan alone is too large for a replacement at this quota.
+    expect(
+      reloaded.getState().addWall({
+        id: "x".repeat(4096),
+        a: { x: 0, y: 200 },
+        b: { x: 200, y: 200 },
+        thickness: 10,
+      }).ok,
+    ).toBe(false);
+    expect(reloaded.getState().autosaveError).toBe("failed");
+    expect(reloaded.getState().plan).toBe(lastSaved);
+    expect(storage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBe(saved);
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(distinct);
+
+    storage.removeItem(filler);
+    reloaded.getState().undo();
+    expect(reloaded.getState().plan.walls[0].b.x).toBe(420);
+    expect(reloaded.getState().autosaveError).toBeNull();
+    expect(storage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).not.toBeNull();
+    reloaded.getState().redo();
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(650);
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(distinct);
+  });
+
   it("preserves the patch order when saving a legacy format 4 draft", () => {
     localStorage.setItem(
       HISTORY_STORAGE_KEY,
