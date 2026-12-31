@@ -5,7 +5,7 @@ import {
   MIN_FIXTURE_DIMENSION,
   type Plan,
 } from "@app/schema";
-import { useApp } from "@app/store";
+import { AUTOSAVE_FAILURE, AUTOSAVE_RETRY, useApp } from "@app/store";
 import {
   FIXTURES,
   type FixtureFootprint,
@@ -282,7 +282,8 @@ export const fixtureTools = [
             error:
               "Provide a fixtureId and a placement, dimensions, or shower enclosure setting.",
           };
-        const { plan, updateFixture, moveFixtureSelection } = useApp.getState();
+        const before = useApp.getState();
+        const { plan, updateFixture, moveFixtureSelection } = before;
         const fixture = plan.fixtures?.find(({ id }) => id === input.fixtureId);
         if (!fixture)
           return {
@@ -357,6 +358,11 @@ export const fixtureTools = [
           if (conflict)
             return { ok: false, error: fixtureConflictMessage(conflict) };
         }
+        const after = useApp.getState();
+        if (after.projectRevision !== before.projectRevision)
+          return { ok: false, error: AUTOSAVE_RETRY };
+        if (after !== before && after.autosaveError)
+          return { ok: false, error: AUTOSAVE_FAILURE };
         return objectResult("fixtures", fixture.id);
       },
     },

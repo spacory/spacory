@@ -234,7 +234,87 @@ describe("FloorPlan touch gestures", () => {
     fireEvent(canvas, pointerEvent("pointerup", id, x, y, { pointerType }));
   const cancel = (id: number, x: number, y: number) =>
     fireEvent(canvas, pointerEvent("pointercancel", id, x, y));
-  it("normalizes imported partition junctions when the user places a door", () => {
+  const finishOpeningSave = () =>
+    act(async () => {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+    });
+
+  it.each([
+    "two clicks",
+    "drag",
+    "failed drag",
+  ] as const)("paints a pending window on a large plan before autosave via %s", async (gesture) => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(0, 100, 400, 100, "host"),
+      ...Array.from({ length: 160 }, (_, index) =>
+        wall(0, 300 + 100 * index, 400, 300 + 100 * index, `wall-${index}`),
+      ),
+    ];
+    setupEditor({ plan, tool: "window" });
+    for (let i = 0; i < 6; i++)
+      act(() =>
+        useApp.getState().setMeasurementSystem(i % 2 ? "metric" : "imperial"),
+      );
+    const prior = loadPersistedHistory()!;
+    expect(prior.past).toHaveLength(6);
+    const preview = () => canvas.querySelector('rect[stroke-dasharray="6 4"]');
+    const committed = () => canvas.querySelector('[data-layer="items"] > g');
+    const framesDuringWrite: {
+      width: string | null | undefined;
+      committed: boolean;
+    }[] = [];
+    const setItem = Storage.prototype.setItem;
+    const write = vi
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(function (this: Storage, key, value) {
+        framesDuringWrite.push({
+          width: preview()?.getAttribute("width"),
+          committed: Boolean(committed()),
+        });
+        const draft = JSON.parse(value);
+        if (gesture === "failed drag" || draft.past.length > 3)
+          throw new DOMException("Full", "QuotaExceededError");
+        setItem.call(this, key, value);
+      });
+    try {
+      down(1, 100, 100);
+      if (gesture === "two clicks") {
+        up(1, 100, 100);
+        down(1, 200, 100);
+      } else {
+        move(1, 200, 100);
+      }
+      up(1, 200, 100);
+      expect(preview()?.getAttribute("width")).toBe("100");
+      expect(committed()).toBeNull();
+      expect(write).not.toHaveBeenCalled();
+      await finishOpeningSave();
+      expect(write).toHaveBeenCalled();
+      expect(preview()).toBeNull();
+    } finally {
+      write.mockRestore();
+    }
+
+    expect(framesDuringWrite.length).toBeGreaterThan(0);
+    for (const frame of framesDuringWrite)
+      expect(frame).toEqual({ width: "100", committed: false });
+
+    if (gesture === "failed drag") {
+      expect(committed()).toBeNull();
+      expect(loadPersistedHistory()).toEqual(prior);
+      expect(screen.getByRole("alert").textContent).toMatch(/Autosave failed/);
+    } else {
+      expect(committed()).toBeTruthy();
+      expect(loadPersistedHistory()?.present.items).toHaveLength(1);
+      expect(loadPersistedHistory()?.past).toHaveLength(3);
+      expect(screen.queryByRole("alert")).toBeNull();
+    }
+  });
+
+  it("normalizes imported partition junctions when the user places a door", async () => {
     const plan = enclosedPlan();
     plan.walls.push(wall(200, 0, 200, 300, "partition"));
     setup({ tool: "door", plan: parsePlan(serializePlan(plan)) });
@@ -246,6 +326,7 @@ describe("FloorPlan touch gestures", () => {
     up(1, 200, 80);
     down(1, 200, 180);
     up(1, 200, 180);
+    await finishOpeningSave();
 
     expect(roomFills()).toHaveLength(2);
     expect(walls()).toHaveLength(7);
@@ -265,7 +346,7 @@ describe("FloorPlan touch gestures", () => {
   it.each([
     "two clicks",
     "drag",
-  ])("places a clear passage between existing rooms via %s", (gesture) => {
+  ])("places a clear passage between existing rooms via %s", async (gesture) => {
     const plan = createInitialPlan();
     plan.walls = [
       wall(0, 0, 200, 0, "top-left"),
@@ -294,6 +375,7 @@ describe("FloorPlan touch gestures", () => {
       down(1, 200, 200);
     }
     up(1, 200, 200);
+    await finishOpeningSave();
 
     const items = () => useApp.getState().plan.items;
     const wallLayer = canvas.querySelector('[data-layer="walls"]')!;
@@ -336,7 +418,7 @@ describe("FloorPlan touch gestures", () => {
     expect(items()).toEqual([resized]);
   });
 
-  it("paints and selects a minimum-width passage at the trimmed end of a T-junction", () => {
+  it("paints and selects a minimum-width passage at the trimmed end of a T-junction", async () => {
     const plan = createInitialPlan();
     plan.walls = [
       wall(0, 100, 200, 100, "left"),
@@ -349,6 +431,7 @@ describe("FloorPlan touch gestures", () => {
     up(1, 200, 102);
     down(1, 200, 102);
     up(1, 200, 102);
+    await finishOpeningSave();
 
     const editorPlan = useApp.getState().plan;
     expect(editorPlan.items).toMatchObject([
@@ -389,7 +472,7 @@ describe("FloorPlan touch gestures", () => {
     );
   });
 
-  it("lets a stale passage tab keep editing and shows how to export its unsaved plan", () => {
+  it("loads the newer passage draft before a stale tab can overwrite it", () => {
     const plan = createInitialPlan();
     plan.walls = [wall(0, 100, 400, 100, "host")];
     const passage = {
@@ -421,10 +504,9 @@ describe("FloorPlan touch gestures", () => {
       useApp.getState().nudgeSelectedWallThickness(10);
     });
 
-    expect(useApp.getState().plan.walls[0].thickness).toBe(20);
-    expect(
-      screen.getByText(/Autosave is paused here/).getAttribute("role"),
-    ).toBe("alert");
+    expect(useApp.getState().plan.walls[0].thickness).toBe(10);
+    expect(useApp.getState().plan.items).toEqual([passage, second]);
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(loadPersistedHistory()?.present.items).toEqual([passage, second]);
     expect(loadPersistedHistory()?.present.walls[0].thickness).toBe(10);
   });
@@ -524,7 +606,7 @@ describe("FloorPlan touch gestures", () => {
   it.each([
     "two clicks",
     "drag",
-  ])("explains a blocked opening placement via %s", (gesture) => {
+  ])("explains a blocked opening placement via %s", async (gesture) => {
     const plan = openingConflictPlan();
     setupEditor({ tool: "window", plan });
 
@@ -536,6 +618,7 @@ describe("FloorPlan touch gestures", () => {
       down(1, 220, 380);
     }
     up(1, 220, 380);
+    await finishOpeningSave();
 
     const notice = screen.getByRole("alert");
     expect(notice.textContent).toContain("remove another door");
@@ -549,7 +632,7 @@ describe("FloorPlan touch gestures", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("keeps the outline closing action while an opening notice is visible", () => {
+  it("keeps the outline closing action while an opening notice is visible", async () => {
     const plan = openingConflictPlan();
     setupEditor({ tool: "window", plan });
     const tap = (x: number, y: number) => {
@@ -558,6 +641,7 @@ describe("FloorPlan touch gestures", () => {
     };
     tap(120, 380);
     tap(220, 380);
+    await finishOpeningSave();
     expect(screen.getByRole("alert").textContent).toContain(
       "remove another door",
     );
@@ -1402,7 +1486,7 @@ describe("FloorPlan touch gestures", () => {
   it.each([
     "drag",
     "click-click",
-  ])("discards a door's stale offsets when its host splits during %s placement", (gesture) => {
+  ])("discards a door's stale offsets when its host splits during %s placement", async (gesture) => {
     setup({
       tool: "door",
       plan: {
@@ -1429,6 +1513,7 @@ describe("FloorPlan touch gestures", () => {
       move(3, 380, 100, { buttons: 1 });
       up(3, 380, 100);
     } else up(3, 280, 100);
+    await finishOpeningSave();
     expect(useApp.getState().plan.items).toMatchObject([
       {
         type: "door",
@@ -3309,7 +3394,7 @@ describe("FloorPlan touch gestures", () => {
   it.each([
     ["Door", "Window", "window"],
     ["Window", "Door", "door"],
-  ])("discards a %s draft before drawing a %s", (first, next, type) => {
+  ])("discards a %s draft before drawing a %s", async (first, next, type) => {
     setupEditor({
       plan: { ...createInitialPlan(), walls: [wall(0, 100, 500, 100, "host")] },
     });
@@ -3331,6 +3416,7 @@ describe("FloorPlan touch gestures", () => {
     tap(200);
     expect(useApp.getState().plan.items).toHaveLength(0);
     tap(280);
+    await finishOpeningSave();
     expect(useApp.getState().plan.items).toMatchObject([
       { type, wallAttach: { offset: 200, length: 80 } },
     ]);

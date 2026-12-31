@@ -7,7 +7,9 @@ import {
   HISTORY_STORAGE_KEY,
   loadPersistedDraft,
   loadPersistedHistory,
+  PASSAGE_HISTORY_STORAGE_KEY,
   PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+  PREVIEW_PASSAGE_HISTORY_STORAGE_KEY,
   savePersistedHistory,
 } from "./persistence";
 import {
@@ -101,16 +103,44 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(loaded?.future).toEqual([redoPatch]);
   });
 
-  it("writes the live editor's format for an autosaved wall plan", () => {
+  it("writes the current format to one live draft record", () => {
     savePersistedHistory(sampleHistory());
-    const saved = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY)!);
+    const saved = JSON.parse(
+      localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)!,
+    );
     expect(saved.format).toBe(3);
     expect(saved.present.walls).toEqual(sampleHistory().present.walls);
     expect(saved.past).toEqual([undoPatch]);
     expect(saved.future).toEqual([redoPatch]);
   });
 
-  it("converts preview-format wall autosaves back to the shared format on load", () => {
+  it("keeps the active live draft ahead of a distinct legacy recovery copy", () => {
+    savePersistedHistory(sampleHistory());
+    const loaded = loadPersistedDraft()!;
+    const legacy = JSON.stringify({
+      format: 3,
+      ...createHistory({
+        ...planNamed("Legacy fixture", 300),
+        items: [passage],
+      }),
+    });
+    localStorage.setItem(FIXTURE_HISTORY_STORAGE_KEY, legacy);
+
+    expect(loadPersistedHistory()?.present.meta.name).toBe("current");
+    expect(localStorage.getItem(`${PASSAGE_HISTORY_STORAGE_KEY}.1`)).toBe(
+      legacy,
+    );
+    expect(localStorage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
+
+    const resized = commit(loaded.history, planNamed("Resized live", 500));
+    expect(savePersistedHistory(resized, loaded.source).status).toBe("saved");
+    expect(loadPersistedHistory()?.present.meta.name).toBe("Resized live");
+    expect(localStorage.getItem(`${PASSAGE_HISTORY_STORAGE_KEY}.1`)).toBe(
+      legacy,
+    );
+  });
+
+  it("preserves the patch order when saving a legacy format 4 draft", () => {
     localStorage.setItem(
       HISTORY_STORAGE_KEY,
       JSON.stringify({ format: 4, ...sampleHistory() }),
@@ -119,31 +149,37 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(loaded.present.walls).toEqual(sampleHistory().present.walls);
     expect(undo(loaded).present.walls[0].b.x).toBe(100);
     expect(redo(loaded).present.walls[0].b.x).toBe(300);
-    const shared = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY)!);
+    savePersistedHistory(loaded);
+    const shared = JSON.parse(
+      localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)!,
+    );
     expect(shared.format).toBe(3);
     expect(shared.past).toEqual([undoPatch]);
     expect(shared.future).toEqual([redoPatch]);
   });
 
-  it("keeps an undone electrical placement out of the live save and restores it in the fixture editor", () => {
+  it("saves preview-only Redo in the preview record and retains the live draft", () => {
     const shared = sampleHistory();
     savePersistedHistory(shared);
-    const liveSave = localStorage.getItem(HISTORY_STORAGE_KEY);
-    const placed = commit(shared, {
-      ...shared.present,
-      fixtures: [electrical],
-    });
-    const undone = undo(placed);
-    expect(undone.present.fixtures).toBeUndefined();
+    const liveSave = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const undone = undo(
+      commit(shared, {
+        ...shared.present,
+        fixtures: [electrical],
+      }),
+    );
     savePersistedHistory(undone);
 
-    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(liveSave);
-    expect(localStorage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).not.toBeNull();
+    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(liveSave);
+    expect(
+      localStorage.getItem(PREVIEW_PASSAGE_HISTORY_STORAGE_KEY),
+    ).not.toBeNull();
     const reloaded = loadPersistedHistory()!;
     expect(reloaded.future).toEqual(undone.future);
     expect(redo(reloaded).present.fixtures).toEqual([electrical]);
     savePersistedHistory(createHistory(reloaded.present));
-    expect(localStorage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
+    expect(localStorage.length).toBe(2);
     expect(loadPersistedHistory()?.future).toEqual([]);
   });
 
@@ -312,10 +348,10 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(latest.present.items).toEqual([passage, second]);
     expect(latest.present.walls[0].b.x).toBe(200);
     expect(blocked).toMatchObject({
-      kind: "passage",
-      autosaveError: "conflict",
+      status: "stale",
+      draft: { history: latest },
     });
-    savePersistedHistory(commit(stale.history, edited), blocked);
+    savePersistedHistory(commit(stale.history, edited), stale.source);
     expect(loadPersistedHistory()?.present.items).toEqual([passage, second]);
   });
 
@@ -418,9 +454,9 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(storage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
     expect(loaded?.history.present.walls[0].b.x).toBe(420);
     expect(loaded?.source).toEqual({
-      kind: "passage",
+      key: "spacory.history.passages.recovered",
       text: fixture,
-      startupSharedText: shared,
+      sharedText: shared,
     });
 
     vi.resetModules();
@@ -454,7 +490,6 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     storage.setItem("other", "x".repeat(quota - shared.length - available));
 
     editor.commitPlan();
-    expect(useApp.getState().plan.walls[0].b.x).toBe(1000);
 
     vi.resetModules();
     const { useApp: reloaded } = await import("./store");
@@ -469,9 +504,15 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
         fixture,
       );
       expect(useApp.getState().autosaveError).toBe("failed");
+      expect(useApp.getState().plan.walls[0].b.x).toBe(420);
 
       storage.removeItem("other");
-      editor.setMeasurementSystem("imperial");
+      editor.beginLiveDrag();
+      editor.moveWallEndpointLive(
+        { wallId: "w1", end: "b" },
+        { x: 1000, y: 0 },
+      );
+      editor.commitPlan();
       expect(useApp.getState().autosaveError).toBeNull();
       expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(1000);
     } else {
@@ -650,14 +691,16 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
       commit(loaded.history, planNamed("Resized active preview", 480)),
       loaded.source,
     );
-    expect(saved).toMatchObject({ kind: "passage" });
-    expect(saved?.autosaveError).toBeUndefined();
+    expect(saved.status).toBe("saved");
     expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(480);
   });
 
   it("migrates a passage saved to the legacy fixture slot after a preview tab opened", () => {
     const shared = sampleHistory();
-    savePersistedHistory(shared);
+    localStorage.setItem(
+      HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...shared }),
+    );
     vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
     const loaded = loadPersistedDraft()!;
     const legacy = commit(shared, { ...shared.present, items: [passage] });
@@ -687,11 +730,11 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
       kind === "fixture"
         ? commit(initial, { ...initial.present, fixtures: [electrical] })
         : initial;
-    savePersistedHistory(draft);
+    localStorage.setItem(key, JSON.stringify({ format: 3, ...draft }));
     const original = localStorage.getItem(key);
     const passageTab = loadPersistedDraft()!;
     const wallTab = loadPersistedDraft()!;
-    expect(wallTab.source.kind).toBe(kind);
+    expect(wallTab.source.key).toBe(key);
     savePersistedHistory(
       commit(passageTab.history, {
         ...passageTab.history.present,
@@ -701,22 +744,30 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     );
     const wallEdit = commit(wallTab.history, planNamed("Wall edit", 480));
     const blocked = savePersistedHistory(wallEdit, wallTab.source);
-    expect(blocked).toMatchObject({ kind, autosaveError: "conflict" });
-    expect(savePersistedHistory(wallEdit, blocked)).toEqual(blocked);
+    expect(blocked.status).toBe("stale");
+    expect(savePersistedHistory(wallEdit, wallTab.source)).toEqual(blocked);
 
     expect(loadPersistedHistory()?.present.items).toEqual([passage]);
     expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(200);
-    expect(localStorage.getItem(key)).toBe(original);
+    expect(localStorage.getItem(key)).toBe(
+      kind === "fixture" ? null : original,
+    );
   });
 
   it("keeps later live edits across the upgrade while a preview can resume its fixture draft", () => {
     const shared = sampleHistory();
-    savePersistedHistory(shared);
+    localStorage.setItem(
+      HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...shared }),
+    );
     vi.stubGlobal("location", { pathname: "/spacory/preview/pr-170/" });
     const draft = undo(
       commit(shared, { ...shared.present, fixtures: [electrical] }),
     );
-    savePersistedHistory(draft);
+    localStorage.setItem(
+      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...draft }),
+    );
     const isolated = localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY);
     expect(isolated).not.toBeNull();
     vi.stubGlobal("location", { pathname: "/spacory/" });
@@ -734,7 +785,7 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
         meta: { ...live.present.meta, name: "Renamed live plan" },
       }),
     );
-    const liveSave = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const liveSave = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
     expect(localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY)).toBe(
       isolated,
     );
@@ -751,12 +802,12 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(loadPersistedHistory()?.present.meta.name).toBe(
       "Renamed preview plan",
     );
-    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(liveSave);
+    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(liveSave);
     clearPersistedHistory();
     expect(
       localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY),
     ).toBeNull();
-    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(liveSave);
+    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(liveSave);
   });
 
   it("honors a committed shared save when deleting the replaced fixture history is interrupted", () => {
@@ -767,15 +818,29 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
       ...planNamed("Earlier fixture plan", 200),
       fixtures: [electrical],
     });
-    savePersistedHistory(isolated);
-    const stale = storage.getItem(FIXTURE_HISTORY_STORAGE_KEY);
+    const stale = JSON.stringify({
+      format: 3,
+      fixtureRevision: "old-fixture",
+      ...isolated,
+    });
+    storage.setItem(FIXTURE_HISTORY_STORAGE_KEY, stale);
     expect(stale).not.toBeNull();
     removeItem.mockImplementation(() => {
       throw new Error("Interrupted after writing");
     });
 
     const replacement = createHistory(planNamed("Replacement", 410));
-    savePersistedHistory(replacement);
+    storage.setItem(
+      HISTORY_STORAGE_KEY,
+      JSON.stringify({
+        format: 3,
+        replacedFixtureSave: {
+          key: FIXTURE_HISTORY_STORAGE_KEY,
+          revision: "old-fixture",
+        },
+        ...replacement,
+      }),
+    );
     expect(storage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBe(stale);
     const restored = loadPersistedHistory()!;
     expect(restored.present.walls[0].b.x).toBe(410);
@@ -809,7 +874,7 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(loadPersistedHistory()?.future).toEqual(undone.future);
   });
 
-  it("checks nested fixture edits in both history directions and shares wall-backed sink-only saves", () => {
+  it("keeps nested fixture edits in both history directions in the same live record", () => {
     const wallSink: WallFixture = {
       id: "sink",
       type: "sink",
@@ -830,14 +895,13 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
       ],
     });
     savePersistedHistory(safe);
-    const shared = localStorage.getItem(HISTORY_STORAGE_KEY);
-    expect(shared).not.toBeNull();
+    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).not.toBeNull();
     expect(loadPersistedHistory()?.past).toEqual(safe.past);
 
     const detached = commit(safe, { ...plan, fixtures: [independentSink] });
     for (const unsafe of [detached, undo(detached), commit(detached, plan)]) {
       savePersistedHistory(unsafe);
-      expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
+      expect(localStorage.length).toBe(1);
       const restored = loadPersistedHistory();
       expect(restored?.past).toEqual(unsafe.past);
       expect(restored?.future).toEqual(unsafe.future);
@@ -1104,7 +1168,7 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
 
   it("writes under the documented key", () => {
     savePersistedHistory(sampleHistory());
-    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).not.toBeNull();
+    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).not.toBeNull();
   });
 
   it("returns null when nothing is stored", () => {
@@ -1198,29 +1262,28 @@ describe("graceful degradation", () => {
     expect(loadPersistedHistory()).toBeNull();
   });
 
-  it("falls back to present-only when the full history exceeds quota", () => {
-    // setItem throws on the first (full) write, succeeds on the fallback.
-    const map = new Map<string, string>();
-    let calls = 0;
-    vi.stubGlobal(
-      "localStorage",
-      makeStorage({
-        setItem: (k, v) => {
-          calls += 1;
-          if (calls === 1) throw new Error("QuotaExceededError");
-          map.set(k, v);
-        },
-        getItem: (k) => map.get(k) ?? null,
-      }),
+  it("keeps the most recent Undo patches that fit after a replacement", () => {
+    const original = [100, 200, 300, 400].reduce(
+      (history, x) => commit(history, planNamed("Resized", x)),
+      createHistory(planNamed("Resized", 50)),
     );
-
-    expect(() => savePersistedHistory(sampleHistory())).not.toThrow();
-    expect(calls).toBe(2); // full write failed, fallback write succeeded
-
-    const loaded = loadPersistedHistory();
-    expect(loaded?.present.meta.name).toBe("current"); // current plan kept
-    expect(loaded?.past).toEqual([]); // undo/redo stacks dropped
-    expect(loaded?.future).toEqual([]);
+    const storage = makeStorage();
+    vi.stubGlobal("localStorage", storage);
+    savePersistedHistory(original);
+    const loaded = loadPersistedDraft()!;
+    const next = commit(loaded.history, planNamed("Resized", 500));
+    const setItem = storage.setItem;
+    vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      if (JSON.parse(value).past.length > 2)
+        throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    });
+    expect(savePersistedHistory(next, loaded.source).status).toBe("saved");
+    expect(storage.length).toBe(1);
+    const reloaded = loadPersistedHistory()!;
+    expect(reloaded.present.walls[0].b.x).toBe(500);
+    expect(reloaded.past).toEqual(next.past.slice(-2));
+    expect(undo(undo(reloaded)).present.walls[0].b.x).toBe(300);
   });
 });
 

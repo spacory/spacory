@@ -1,5 +1,5 @@
 import { exportFilenameBase, serializePlan } from "@app/io";
-import { useApp } from "@app/store";
+import { AUTOSAVE_FAILURE, AUTOSAVE_RETRY, useApp } from "@app/store";
 import { renderPlanSvg } from "@ui/planImage";
 import { createPlanLabelMeasurer } from "@ui/planLabelMeasurer";
 import { editTool, hasOnlyKeys, isObject, type PlanTool } from "./toolContract";
@@ -37,8 +37,16 @@ function historyTool(name: "undo" | "redo") {
             error: "Finish the current canvas gesture and try again.",
           };
         before[name]();
-        if (useApp.getState().plan === before.plan)
-          return { ok: false, error: `There is no edit to ${name}.` };
+        const after = useApp.getState();
+        if (after.projectRevision !== before.projectRevision)
+          return { ok: false, error: AUTOSAVE_RETRY };
+        if (after.plan === before.plan)
+          return {
+            ok: false,
+            error: after.autosaveError
+              ? AUTOSAVE_FAILURE
+              : `There is no edit to ${name}.`,
+          };
         return { ok: true, action: name };
       },
     },

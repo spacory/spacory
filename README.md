@@ -122,12 +122,12 @@ connected room structures.
 - 🖱️ **Editing** — select / shift-multi-select / marquee-select, move walls by
   drag or arrow keys, delete, nudge thickness. Drag a junction to move every
   wall meeting there, or pull a single wall's endpoint back out of a junction
-- 🔄 **Undo / redo** — diff-based history that also **survives a page refresh**
+- 🔄 **Undo / redo** — history **survives a page refresh** with up to 500 Undo
+  steps. If browser storage runs low, autosave drops the oldest Undo steps first.
 - ♻️ **Autosave** — the working plan and the viewport (pan/zoom) are persisted to
-  `localStorage` and restored on reload. An invalid saved plan opens a blank
-  editor, and new edits autosave as usual. If autosave fails or another tab
-  saves a newer passage draft, use **Export → JSON** to keep your current
-  edits before reloading.
+  `localStorage` and restored on reload. Returning to a tab loads the latest
+  saved plan and Undo history. If an edit cannot be saved, the editor shows an
+  autosave notice and restores the previous plan.
 - 💾 **Import / export** — load a plan from JSON or download it from **Export → JSON**.
   If a JSON import is invalid, the editor shows the error and keeps the current
   plan. Entity IDs must be unique across the plan.

@@ -2,7 +2,7 @@
 //
 // Exercise the real editor and canvas because the pure draft helpers cannot
 // verify focus, resize controls, or preview rendering.
-import { HISTORY_STORAGE_KEY } from "@app/persistence";
+import { PASSAGE_HISTORY_STORAGE_KEY } from "@app/persistence";
 import {
   createInitialPlan,
   type DoorItem,
@@ -255,7 +255,7 @@ describe("PropertiesPanel — resize preview", () => {
   it("previews both neighboring walls, then applies the chosen anchor on click-away", () => {
     const { container, input, setDraft, preview } = setup();
     const before = useApp.getState().plan;
-    const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
     const panel = screen.getByRole("region", { name: "Properties" });
     expect(panel.contains(input)).toBe(true);
     expect(panel.contains(screen.getByRole("button", { name: "Remove" }))).toBe(
@@ -294,7 +294,7 @@ describe("PropertiesPanel — resize preview", () => {
     expect((input as HTMLInputElement).value).toBe("500");
     act(() => moveRight.focus());
     expect(useApp.getState().plan).toBe(before);
-    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
+    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
     expect(preview()?.querySelectorAll("path")).toHaveLength(1);
     expect(preview()?.querySelector('[data-wall-id="left"]')).toBeNull();
     const rightPreview = preview()
@@ -319,7 +319,7 @@ describe("PropertiesPanel — resize preview", () => {
   it("points inward for a shrink, clears invalid geometry, and cancels with Escape", () => {
     const { input, setDraft, preview } = setup();
     const before = useApp.getState().plan;
-    const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
+    const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
 
     act(() => input.focus());
     setDraft("300");
@@ -347,7 +347,7 @@ describe("PropertiesPanel — resize preview", () => {
     expect(preview()).toBeNull();
     expect((input as HTMLInputElement).value).toBe("400");
     expect(useApp.getState().plan).toBe(before);
-    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
+    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
 
     act(() => input.focus());
     expect(

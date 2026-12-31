@@ -112,34 +112,87 @@ describe("App shell", () => {
     expect(logo.tabIndex).toBe(-1);
   });
 
-  it("offers JSON export after an autosave failure and clears the notice after saving", () => {
+  const wallWithWindow = () => ({
+    ...createInitialPlan(),
+    walls: [
+      {
+        id: "host",
+        a: { x: 0, y: 100 },
+        b: { x: 400, y: 100 },
+        thickness: 10,
+      },
+    ],
+    items: [
+      {
+        id: "window",
+        type: "window" as const,
+        thickness: 18,
+        props: {},
+        wallAttach: { wallId: "host", offset: 140, length: 60 },
+      },
+    ],
+  });
+  const windowDrawing = () =>
+    document.querySelector('[data-layer="items"] > g');
+
+  it("restores the canvas and Undo when removing a window cannot be saved, then lets the user retry", () => {
+    const plan = wallWithWindow();
+    useApp.getState().loadPlan(plan);
+    useApp.getState().selectItem("window");
     render(<App />);
-    const write = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(() => {
-        throw new DOMException("Storage is full", "QuotaExceededError");
-      });
+    const saved = loadPersistedHistory();
+    const write = mockStorageQuota(() => 0);
     try {
-      act(() => useApp.getState().setMeasurementSystem("imperial"));
-      expect(useApp.getState().plan.meta.measurementSystem).toBe("imperial");
-      expect(loadPersistedHistory()?.present.meta.measurementSystem).toBe(
-        "metric",
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      expect(windowDrawing()).toBeTruthy();
+      expect(useApp.getState().plan).toBe(plan);
+      expect(loadPersistedHistory()).toEqual(saved);
       expect(screen.getByRole("alert").textContent).toMatch(
-        /Autosave failed.*Export → JSON/,
+        /Autosave failed.*plan stayed unchanged/,
       );
-      fireEvent.click(screen.getByRole("button", { name: "Export" }));
-      expect(screen.getByRole("menuitem", { name: "JSON" })).toBeTruthy();
     } finally {
       write.mockRestore();
     }
 
-    act(() => useApp.getState().undo());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(useApp.getState().plan).toBe(plan);
+    expect(loadPersistedHistory()).toEqual(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(windowDrawing()).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    act(() => useApp.getState().redo());
-    expect(loadPersistedHistory()?.present.meta.measurementSystem).toBe(
-      "imperial",
-    );
+    expect(loadPersistedHistory()?.present.items).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(windowDrawing()).toBeTruthy();
+  });
+
+  it.each([
+    "on focus",
+    "before a stale edit can save",
+  ])("applies a window removal from a second tab %s", async (trigger) => {
+    const plan = wallWithWindow();
+    useApp.getState().loadPlan(plan);
+    render(<App />);
+    expect(windowDrawing()).toBeTruthy();
+    fireEvent(window, new Event("focus"));
+    expect(useApp.getState().plan).toBe(plan);
+
+    vi.resetModules();
+    const { useApp: secondTab } = await import("@app/store");
+    expect(secondTab.getState().plan.items).toEqual(plan.items);
+    expect(secondTab.getState().removeOpening("window").ok).toBe(true);
+    expect(windowDrawing()).toBeTruthy();
+    if (trigger === "on focus") {
+      fireEvent(window, new Event("focus"));
+    } else {
+      act(() => useApp.getState().setMeasurementSystem("imperial"));
+    }
+
+    expect(windowDrawing()).toBeNull();
+    expect(useApp.getState().plan.walls).toEqual(plan.walls);
+    expect(useApp.getState().plan.meta.measurementSystem).toBe("metric");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(windowDrawing()).toBeTruthy();
   });
 
   it.each([
@@ -187,17 +240,15 @@ describe("App shell", () => {
         );
         editor.commitPlan();
       });
-      expect(preview.getState().plan.walls[0].b.x).toBe(480);
+      expect(preview.getState().plan.walls[0].b.x).toBe(stale ? 420 : 480);
+      expect(screen.queryByRole("alert")).toBeNull();
       if (stale) {
-        expect
-          .soft(screen.queryByRole("alert")?.textContent ?? "")
-          .toMatch(/Another tab saved a newer draft.*Export → JSON/);
-        expect.soft(localStorage.getItem(recoveredKey)).toBe(fixture);
+        expect(localStorage.getItem(recoveredKey)).toBe(fixture);
         expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
         quota = Infinity;
-      } else {
-        expect.soft(preview.getState().autosaveError).toBeNull();
-        expect.soft(screen.queryByRole("alert")).toBeNull();
+        fireEvent(window, new Event("focus"));
+        expect(preview.getState().plan.walls[0].b.x).toBe(900);
+        expect(screen.queryByRole("alert")).toBeNull();
       }
 
       vi.resetModules();
@@ -242,7 +293,6 @@ describe("App shell", () => {
 
     let quota = fixture.length + Math.max(shared.length, replacement.length);
     const write = mockStorageQuota(() => quota);
-    const conflict = /Another tab saved a newer draft.*Export → JSON/;
     try {
       vi.resetModules();
       const { default: Preview } = await import("./App");
@@ -258,18 +308,22 @@ describe("App shell", () => {
       if (replaced) localStorage.setItem(HISTORY_STORAGE_KEY, replacement);
 
       const editor = preview.getState();
-      act(() => {
-        editor.beginLiveDrag();
-        editor.moveWallEndpointLive(
-          { wallId: "w1", end: "b" },
-          { x: 480, y: 0 },
+      const moveWall = () =>
+        act(() => {
+          editor.beginLiveDrag();
+          editor.moveWallEndpointLive(
+            { wallId: "w1", end: "b" },
+            { x: 480, y: 0 },
+          );
+          editor.commitPlan();
+        });
+      moveWall();
+      expect(preview.getState().plan.walls[0].b.x).toBe(420);
+      if (replaced) expect(screen.queryByRole("alert")).toBeNull();
+      else
+        expect(screen.getByRole("alert").textContent).toMatch(
+          /Autosave failed/,
         );
-        editor.commitPlan();
-      });
-      expect(preview.getState().plan.walls[0].b.x).toBe(480);
-      expect
-        .soft(screen.getByRole("alert").textContent)
-        .toMatch(replaced ? conflict : /Autosave failed/);
 
       if (staged) {
         const sharedCopy = replaced ? replacement : shared;
@@ -280,28 +334,13 @@ describe("App shell", () => {
           fixture,
         );
         expect(localStorage.getItem(`${recoveredKey}.shared`)).toBe(sharedCopy);
-        if (replaced && !scenario.endsWith("reload directly")) {
-          act(() => editor.setMeasurementSystem("imperial"));
-          expect(preview.getState().plan.walls[0].b.x).toBe(480);
-          expect(screen.getByRole("alert").textContent).toMatch(conflict);
-        }
       }
 
       quota = Infinity;
       if (!scenario.endsWith("reload directly")) {
-        act(() =>
-          editor.setMeasurementSystem(
-            staged && replaced ? "metric" : "imperial",
-          ),
-        );
-        expect(preview.getState().plan.walls[0].b.x).toBe(480);
-        if (replaced) {
-          expect
-            .soft(screen.queryByRole("alert")?.textContent ?? "")
-            .toMatch(conflict);
-        } else {
-          expect(screen.queryByRole("alert")).toBeNull();
-        }
+        moveWall();
+        expect(preview.getState().plan.walls[0].b.x).toBe(replaced ? 950 : 480);
+        expect(screen.queryByRole("alert")).toBeNull();
       }
 
       vi.resetModules();
@@ -309,12 +348,6 @@ describe("App shell", () => {
       expect
         .soft(reloaded.getState().plan.walls[0].b.x)
         .toBe(replaced ? 950 : 480);
-      if (replaced) {
-        expect(preview.getState().plan.walls[0].b.x).toBe(480);
-        expect
-          .soft(screen.queryByRole("alert")?.textContent ?? "")
-          .toMatch(conflict);
-      }
       expect(
         localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY),
       ).toBeNull();
@@ -323,7 +356,8 @@ describe("App shell", () => {
         localStorage.getItem(recoveredKey),
         localStorage.getItem(`${recoveredKey}.shared`),
       ];
-      expect(recovered).toContain(fixture);
+      if (replaced) expect(recovered).toContain(fixture);
+      else expect(JSON.parse(recovered[0]!).present.walls[0].b.x).toBe(480);
       expect(recovered).toContain(replaced ? replacement : shared);
     } finally {
       write.mockRestore();
