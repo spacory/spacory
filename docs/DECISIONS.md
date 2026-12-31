@@ -8,11 +8,11 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 ## Replace compatible legacy autosaves under quota
 
 When a separate autosave record cannot fit, replace the loaded live or preview
-fixture record in place. Live can also replace a loaded shared record and mark
-it as live-only so preview recovery cannot take ownership of the edited draft.
-The next successful save to protected storage removes the marked shared record.
-If the loaded or proposed plan, Undo, or Redo contains a passage, require
-protected storage because older editors can still overwrite legacy keys.
+fixture record in place if its plan, Undo, and Redo are passage-free before and
+after the edit. Older editors can overwrite passages in fixture keys, and
+older previews can move the shared key into their own fixture storage. Edits
+from the shared key or involving passages require a protected destination.
+If that destination cannot fit, keep the last successful save.
 
 ## Render open passages from the host wall thickness
 

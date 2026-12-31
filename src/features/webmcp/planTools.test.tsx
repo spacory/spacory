@@ -1808,6 +1808,7 @@ it.each([
 it("asks WebMCP clients to retry Undo while an opening is waiting to save", async () => {
   const { registered } = installBrowserContext();
   const state = useApp.getState();
+  state.setView(() => DEFAULT_VIEW);
   state.addWall(wall);
   state.setTool("window");
   render(<App />);

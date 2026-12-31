@@ -225,19 +225,11 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(distinct);
   });
 
-  it.each([
-    [
-      "preview fixture",
-      true,
-      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
-      PREVIEW_PASSAGE_HISTORY_STORAGE_KEY,
-    ],
-    ["live shared", false, HISTORY_STORAGE_KEY, PASSAGE_HISTORY_STORAGE_KEY],
-  ] as const)("replaces a legacy %s draft under quota without exposing it to the other editor", (_, preview, key, activeKey) => {
+  it("replaces a legacy preview fixture draft under quota without exposing it to live", () => {
     const livePath = "/spacory/";
     const previewPath = "/spacory/preview/pr-206/";
-    const pathname = preview ? previewPath : livePath;
-    vi.stubGlobal("location", { pathname });
+    vi.stubGlobal("location", { pathname: previewPath });
+    const key = PREVIEW_FIXTURE_HISTORY_STORAGE_KEY;
     const initial = {
       ...planNamed("Legacy draft", 420),
       fixtures: [electrical],
@@ -246,8 +238,7 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     const legacy = JSON.stringify({ format: 3, ...createHistory(initial) });
     storage.setItem(key, legacy);
 
-    // The resized draft fits as a replacement, but there is no room for a
-    // second record or a temporary migration to a fixture key.
+    // The resized draft fits as a replacement with no room for a second record.
     const setItem = storage.setItem;
     const quota = legacy.length + 256;
     const write = vi
@@ -268,26 +259,73 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(savePersistedHistory(next, loaded.source).status).toBe("saved");
     const saved = storage.getItem(key);
     expect(saved).not.toBe(legacy);
-    expect(storage.getItem(activeKey)).toBeNull();
+    expect(storage.getItem(PREVIEW_PASSAGE_HISTORY_STORAGE_KEY)).toBeNull();
     const reloaded = loadPersistedHistory()!;
     expect(reloaded.present.walls[0].b.x).toBe(650);
     expect(reloaded.present.fixtures).toEqual([electrical]);
     expect(undo(reloaded).present.walls[0].b.x).toBe(420);
 
     write.mockRestore();
-    vi.stubGlobal("location", { pathname: preview ? livePath : previewPath });
+    vi.stubGlobal("location", { pathname: livePath });
     expect(loadPersistedHistory()).toBeNull();
     clearPersistedHistory();
     expect(storage.getItem(key)).toBe(saved);
 
-    vi.stubGlobal("location", { pathname });
+    vi.stubGlobal("location", { pathname: previewPath });
     const current = loadPersistedDraft()!;
     expect(
       savePersistedHistory(undo(current.history), current.source).status,
     ).toBe("saved");
     expect(storage.getItem(key)).toBeNull();
-    expect(storage.getItem(activeKey)).not.toBeNull();
+    expect(storage.getItem(PREVIEW_PASSAGE_HISTORY_STORAGE_KEY)).not.toBeNull();
     expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(420);
+  });
+
+  it("keeps a legacy shared draft intact when live cannot save to an isolated key", () => {
+    const storage = localStorage;
+    const initial = {
+      ...planNamed("Legacy shared draft", 420),
+      fixtures: [electrical],
+    };
+    const legacy = JSON.stringify({ format: 3, ...createHistory(initial) });
+    storage.setItem(HISTORY_STORAGE_KEY, legacy);
+
+    // A replacement in the shared key would fit, but neither a temporary
+    // fixture copy nor the protected save can fit alongside the shared draft.
+    const setItem = storage.setItem;
+    const quota = legacy.length + 256;
+    const write = vi
+      .spyOn(storage, "setItem")
+      .mockImplementation((key, value) => {
+        const previous = storage.getItem(key)?.length ?? 0;
+        if (legacy.length - previous + value.length > quota)
+          throw new DOMException("Full", "QuotaExceededError");
+        setItem(key, value);
+      });
+
+    const loaded = loadPersistedDraft()!;
+    expect(loaded.source.key).toBe(HISTORY_STORAGE_KEY);
+    const next = commit(loaded.history, {
+      ...loaded.history.present,
+      walls: planNamed("", 650).walls,
+    });
+    expect(savePersistedHistory(next, loaded.source)).toEqual({
+      status: "failed",
+    });
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(legacy);
+    expect(storage.length).toBe(1);
+    expect(loadPersistedHistory()).toEqual(loaded.history);
+
+    write.mockRestore();
+    expect(savePersistedHistory(next, loaded.source).status).toBe("saved");
+    const saved = storage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    expect(saved).not.toBeNull();
+
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-206/" });
+    loadPersistedHistory();
+    expect(storage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+    vi.stubGlobal("location", { pathname: "/spacory/" });
+    expect(loadPersistedHistory()).toEqual(next);
   });
 
   it.each([

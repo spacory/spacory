@@ -21,11 +21,7 @@ const HISTORY_FORMAT = 3;
 const PREVIEW_HISTORY_FORMAT = 4;
 
 type FixtureSave = { key: string; revision: string | null };
-type LegacySaveMetadata = {
-  fixtureRevision?: string;
-  replacedFixtureSave?: FixtureSave;
-  liveOnly?: true;
-};
+type SaveMetadata = { fixtureRevision?: string };
 
 function isPreviewEditor(): boolean {
   return /(?:^|\/)preview\/pr-\d+(?:\/|$)/.test(
@@ -45,10 +41,7 @@ function passageHistoryKey(preview: boolean): string {
     : PASSAGE_HISTORY_STORAGE_KEY;
 }
 
-function serializeHistory(
-  history: History,
-  metadata: LegacySaveMetadata,
-): string {
+function serializeHistory(history: History, metadata: SaveMetadata): string {
   return JSON.stringify({
     format: HISTORY_FORMAT,
     toiletHistoryNormalized: true,
@@ -193,6 +186,7 @@ function readHistoryEnvelope(storage: Storage, key: string) {
         typeof raw.fixtureRevision === "string" ? raw.fixtureRevision : null,
       replacedFixtureSave: raw.replacedFixtureSave as FixtureSave | undefined,
       activePassageRecovery: raw.activePassageRecovery === true,
+      // Recognize drafts written by the earlier shared-key fallback.
       liveOnly: raw.liveOnly === true,
     };
   } catch {
@@ -519,12 +513,11 @@ export function savePersistedHistory(
       return { status: "saved", draft };
     }
 
-    // Older editors can overwrite legacy keys, so a passage draft needs a
-    // protected destination even when it would fit in the source record.
+    // Older previews can claim the shared key. Older editors can also
+    // overwrite passages in a fixture key.
     if (
       loaded &&
-      (loaded.source.key === fixtureHistoryKey(preview) ||
-        (!preview && loaded.source.key === HISTORY_STORAGE_KEY)) &&
+      loaded.source.key === fixtureHistoryKey(preview) &&
       storage.getItem(loaded.source.key) === loaded.source.text &&
       supportsLegacyOpenings(loaded.history) &&
       supportsLegacyOpenings(history)
@@ -543,21 +536,13 @@ function writeHistory(
   key: string,
   history: History,
 ): PersistedDraft | null {
-  const metadata: LegacySaveMetadata = {};
+  const metadata: SaveMetadata = {};
   if (
     key === FIXTURE_HISTORY_STORAGE_KEY ||
     key === PREVIEW_FIXTURE_HISTORY_STORAGE_KEY
   ) {
     // An older shared save can mark a previous fixture revision as replaced.
     metadata.fixtureRevision = globalThis.crypto?.randomUUID?.() ?? uid("save");
-  }
-  if (key === HISTORY_STORAGE_KEY) {
-    // A live edit made in place belongs to live even if the quota later lifts.
-    metadata.liveOnly = true;
-    metadata.replacedFixtureSave = readHistoryEnvelope(
-      storage,
-      key,
-    )?.replacedFixtureSave;
   }
   const write = (candidate: History) => {
     try {
