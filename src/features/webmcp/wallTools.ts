@@ -65,7 +65,7 @@ export const wallTools = [
     {
       name: "remove_wall",
       description:
-        "Delete a wall segment by ID along with its hosted doors, windows and fixtures. A vacated junction can merge neighboring segments and change their IDs or attached offsets. Inspect the returned changes after removal.",
+        "Delete a wall segment by ID along with its hosted openings and fixtures. A vacated junction can merge neighboring segments and change their IDs or attached offsets. Inspect the returned changes after removal.",
       execute(input) {
         if (
           !isObject(input) ||

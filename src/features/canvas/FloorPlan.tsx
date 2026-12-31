@@ -1,6 +1,8 @@
 import {
   type Fixture,
+  type Item,
   isFixtureType,
+  isOpeningType,
   isWallFixture,
   type Outline,
   type PlanLabel,
@@ -55,6 +57,11 @@ import {
 } from "@geometry/fixtures";
 import { hitConnectionPoint, hitItem, hitWall } from "@geometry/hit";
 import {
+  fitWallPassages,
+  getOpeningRect,
+  getPassageRects,
+} from "@geometry/itemGeometry";
+import {
   computeWallGeometry,
   paintedWallPolygons,
   polygonToPoints,
@@ -103,12 +110,7 @@ import {
   stairHandleRadius,
   stairIntersectsRect,
 } from "@geometry/stairs";
-import {
-  findNearestWall,
-  getPointOnWall,
-  getWallAngle,
-  getWallLength,
-} from "@geometry/wall";
+import { findNearestWall, getWallLength } from "@geometry/wall";
 import { wallDimensions } from "@geometry/wallDimensions";
 import { createPlanLabelMeasurer } from "@ui/planLabelMeasurer";
 import { createRoomLabelMeasurer } from "@ui/roomLabelMeasurer";
@@ -152,7 +154,7 @@ import { WallResizePreview } from "./WallResizePreview";
 import { WallsLayer } from "./WallsLayer";
 
 type Opening = {
-  type: "window" | "door";
+  type: Item["type"];
   host: Wall;
   startOffset: number;
   currentOffset: number;
@@ -228,6 +230,7 @@ export function FloorPlan() {
     () => new Map(plan.walls.map((wall) => [wall.id, wall])),
     [plan.walls],
   );
+
   const tool = useApp((s) => s.tool);
   const view = useApp((s) => s.view);
   const setView = useApp((s) => s.setView);
@@ -261,6 +264,10 @@ export function FloorPlan() {
   const wallGeometry = useMemo(
     () => computeWallGeometry(plan.walls),
     [plan.walls],
+  );
+  const passageRects = useMemo(
+    () => getPassageRects(plan.items, wallsById, wallGeometry.walls),
+    [plan.items, wallsById, wallGeometry],
   );
   const cabinetFaces = useMemo(
     () => getCabinetFaces(plan.walls, wallGeometry),
@@ -1304,12 +1311,23 @@ export function FloorPlan() {
       }
 
       // A direct selection highlight sits above the opening geometry.
+      const findOpening = (passage: boolean, tolerance?: number) =>
+        plan.items.findLast((item) => {
+          if ((item.type === "passage") !== passage) return false;
+          const wall = wallsById.get(item.wallAttach.wallId);
+          return (
+            wall &&
+            hitItem(world, item, wall, tolerance, passageRects.get(item.id))
+          );
+        });
+      // Doors and windows paint above passage cutouts. Check both shapes
+      // before a nearby opening can claim the click via hit tolerance.
       const hitI =
         !hitHighlight &&
-        plan.items.findLast((i) => {
-          const w = plan.walls.find((w) => w.id === i.wallAttach.wallId);
-          return w ? hitItem(world, i, w, 6) : false;
-        });
+        (findOpening(false, 0) ??
+          findOpening(true, 0) ??
+          findOpening(false) ??
+          findOpening(true));
       if (hitI) {
         if (!selectedItems.has(hitI.id) || !selectedCabinets.size)
           selectItem(hitI.id, additive);
@@ -1467,7 +1485,7 @@ export function FloorPlan() {
       return;
     }
 
-    if (tool === "window" || tool === "door") {
+    if (isOpeningType(tool)) {
       const near = findNearestWall(world, plan.walls, 30); // 30 units tolerance
       if (!near) return; // click ignored if not near any wall
       const startOffset =
@@ -1625,8 +1643,7 @@ export function FloorPlan() {
     if (
       e.buttons === 1 &&
       previous &&
-      ((tool === "wall" && drawingWall) ||
-        ((tool === "window" || tool === "door") && opening))
+      ((tool === "wall" && drawingWall) || (isOpeningType(tool) && opening))
     ) {
       setDragging(true);
     }
@@ -1685,7 +1702,7 @@ export function FloorPlan() {
     }
 
     // update preview for openings
-    if (opening && (tool === "window" || tool === "door")) {
+    if (opening && isOpeningType(tool)) {
       const near = findNearestWall(world, plan.walls, 30);
       if (near?.wall !== opening.host) return;
       const next =
@@ -1850,7 +1867,7 @@ export function FloorPlan() {
     // `dragging`, so it falls through to the click-click path (opening stays
     // "started" for a second click). `currentOffset` already tracks the live
     // preview on the starting wall, so the created opening matches the preview.
-    if (dragging && (tool === "window" || tool === "door")) {
+    if (dragging && isOpeningType(tool)) {
       if (opening) {
         const placement = openingPlacementFromOffsets(
           opening.startOffset,
@@ -1886,11 +1903,11 @@ export function FloorPlan() {
       const r = rectFrom(marquee.x0, marquee.y0, world.x, world.y);
       // select items
       for (const item of plan.items) {
-        const wall = plan.walls.find((w) => w.id === item.wallAttach.wallId);
+        const wall = wallsById.get(item.wallAttach.wallId);
         if (!wall) continue;
-        const mid = item.wallAttach.offset + item.wallAttach.length / 2;
-        const center = getPointOnWall(wall, mid);
-        if (pointInRect(center, r)) selectItem(item.id, true);
+        const { cx, cy } =
+          passageRects.get(item.id) ?? getOpeningRect(item, wall);
+        if (pointInRect({ x: cx, y: cy }, r)) selectItem(item.id, true);
       }
       // select walls
       for (const wall of plan.walls) {
@@ -2117,16 +2134,35 @@ export function FloorPlan() {
     const wall = opening.host;
     const a = Math.min(opening.startOffset, opening.currentOffset);
     const b = Math.max(opening.startOffset, opening.currentOffset);
-    const mid = (a + b) / 2;
-    const c = getPointOnWall(wall, mid);
-    const angle = getWallAngle(wall);
+    const candidate = {
+      type: opening.type,
+      thickness: opening.thickness,
+      wallAttach: { wallId: wall.id, offset: a, length: b - a },
+    };
+    const polygon = wallGeometry.walls.get(wall.id);
+    const fitted =
+      opening.type === "passage" && polygon
+        ? fitWallPassages(
+            [
+              ...plan.items.filter(
+                (item) =>
+                  item.type === "passage" && item.wallAttach.wallId === wall.id,
+              ),
+              candidate,
+            ],
+            wall,
+            polygon,
+          ).get(candidate)
+        : undefined;
+    const { x, y, width, height, angleDeg, cx, cy } =
+      fitted ?? getOpeningRect(candidate, wall);
     return (
       <rect
-        x={c.x - (b - a) / 2}
-        y={c.y - opening.thickness / 2}
-        width={Math.max(2, b - a)}
-        height={opening.thickness}
-        transform={`rotate(${(angle * 180) / Math.PI}, ${c.x}, ${c.y})`}
+        x={x}
+        y={y}
+        width={Math.max(2, width)}
+        height={height}
+        transform={`rotate(${angleDeg}, ${cx}, ${cy})`}
         fill="none"
         stroke="var(--sp-accent)"
         strokeDasharray="6 4"
@@ -2197,7 +2233,12 @@ export function FloorPlan() {
             draftRouteId={shownStairDraft?.source?.id}
             scale={view.scale}
           />
-          <WallsLayer geometry={wallGeometry} />
+          <WallsLayer
+            geometry={wallGeometry}
+            wallsById={wallsById}
+            items={plan.items}
+            passageRects={passageRects}
+          />
           <ItemsLayer />
           <CabinetsLayer
             cabinets={plan.cabinets}
@@ -2213,7 +2254,11 @@ export function FloorPlan() {
             hiddenIds={hiddenFixtureIds}
           />
           <DimensionsLayer dimensions={dimensions} scale={view.scale} />
-          <SelectionLayer outlinePreview={editedOutline} />
+          <SelectionLayer
+            outlinePreview={editedOutline}
+            polygons={wallGeometry.walls}
+            passageRects={passageRects}
+          />
           {tool === "select" && focusedRoomOutline && (
             <RoomFocusLayer outline={focusedRoomOutline} />
           )}

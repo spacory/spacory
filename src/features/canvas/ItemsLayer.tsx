@@ -1,4 +1,3 @@
-import { isDoor } from "@app/schema";
 import { useApp } from "@app/store";
 import {
   DOOR_HINGE_RADIUS,
@@ -14,10 +13,11 @@ export function ItemsLayer() {
   return (
     <g data-layer="items">
       {plan.items.map((item) => {
+        if (item.type === "passage") return null;
         const wall = wallsById.get(item.wallAttach.wallId);
         if (!wall) return null;
 
-        if (!isDoor(item)) {
+        if (item.type === "window") {
           const { rect, midline } = getWindowGeometry(item, wall);
           return (
             <g key={item.id}>

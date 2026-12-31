@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
+import { commit } from "@app/history";
 import { parsePlan, serializePlan } from "@app/io";
-import { loadPersistedHistory } from "@app/persistence";
+import {
+  loadPersistedDraft,
+  loadPersistedHistory,
+  savePersistedHistory,
+} from "@app/persistence";
 import { MAX_ROOM_NAME_LENGTH } from "@app/roomName";
 import {
   createInitialPlan,
@@ -255,6 +260,265 @@ describe("FloorPlan touch gestures", () => {
     expect(roomFills()).toHaveLength(1);
     expect(walls()).toEqual(plan.walls);
     expect(useApp.getState().plan.items).toEqual([]);
+  });
+
+  it.each([
+    "two clicks",
+    "drag",
+  ])("places a clear passage between existing rooms via %s", (gesture) => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(0, 0, 200, 0, "top-left"),
+      wall(200, 0, 400, 0, "top-right"),
+      wall(400, 0, 400, 300, "right"),
+      wall(400, 300, 200, 300, "bottom-right"),
+      wall(200, 300, 0, 300, "bottom-left"),
+      wall(0, 300, 0, 0, "left"),
+      wall(200, 0, 200, 300, "partition"),
+    ];
+    setupEditor({ plan, tool: "select" });
+    const roomFaces = () =>
+      [...canvas.querySelectorAll('[data-layer="rooms"] polygon')].map((face) =>
+        face.getAttribute("points"),
+      );
+    const beforeFaces = roomFaces();
+    const areas = () => detectRooms(walls()).map((room) => room.area);
+    expect(beforeFaces).toHaveLength(2);
+    expect(areas()).toEqual([60_000, 60_000]);
+    fireEvent.click(openToolMenu("Openings", "Passage"));
+    down(1, 200, 80);
+    if (gesture === "drag") {
+      move(1, 200, 200);
+    } else {
+      up(1, 200, 80);
+      down(1, 200, 200);
+    }
+    up(1, 200, 200);
+
+    const items = () => useApp.getState().plan.items;
+    const wallLayer = canvas.querySelector('[data-layer="walls"]')!;
+    expect(items()).toMatchObject([
+      {
+        type: "passage",
+        wallAttach: { wallId: "partition", offset: 80, length: 120 },
+      },
+    ]);
+    expect(wallLayer.querySelectorAll("polygon[mask]")).toHaveLength(1);
+    const gap = wallLayer.querySelector('mask rect[fill="black"]')!;
+    expect(gap.tagName).toBe("rect");
+    expect(gap.getAttribute("transform")).toBe("rotate(90, 200, 140)");
+    expect(gap.getAttribute("width")).toBe("120");
+    expect(walls()).toEqual(plan.walls);
+    expect(roomFaces()).toEqual(beforeFaces);
+    expect(areas()).toEqual([60_000, 60_000]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    down(1, 200, 250);
+    up(1, 200, 250);
+    act(() => useApp.getState().nudgeSelectedWallThickness(30));
+    expect(gap.getAttribute("height")).toBe("48");
+    down(1, 218, 140);
+    up(1, 218, 140);
+    const selection = canvas.querySelector('[data-layer="selection"] rect');
+    expect(selection?.getAttribute("height")).toBe("48");
+    const width = screen.getByRole("spinbutton", { name: "Width" });
+    fireEvent.change(width, { target: { value: "160" } });
+    fireEvent.keyDown(width, { key: "Enter" });
+    expect(gap.getAttribute("width")).toBe("160");
+    expect(roomFaces()).toEqual(beforeFaces);
+
+    const resized = items()[0];
+    expect(loadPersistedHistory()?.present.items).toEqual([resized]);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(wallLayer.querySelector("mask")).toBeNull();
+    expect(items()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(items()).toEqual([resized]);
+  });
+
+  it("paints and selects a minimum-width passage at the trimmed end of a T-junction", () => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(0, 100, 200, 100, "left"),
+      wall(200, 100, 400, 100, "right"),
+      wall(200, 100, 200, 300, "partition"),
+    ];
+    setupEditor({ plan, tool: "select" });
+    fireEvent.click(openToolMenu("Openings", "Passage"));
+    down(1, 200, 102);
+    up(1, 200, 102);
+    down(1, 200, 102);
+    up(1, 200, 102);
+
+    const editorPlan = useApp.getState().plan;
+    expect(editorPlan.items).toMatchObject([
+      {
+        type: "passage",
+        wallAttach: { wallId: "partition", offset: 0, length: 5 },
+      },
+    ]);
+    const layer = canvas.querySelector('[data-layer="walls"]')!;
+    const host = layer.querySelectorAll("polygon[mask]");
+    expect(host).toHaveLength(1);
+    expect(host[0].getAttribute("points")).toBe(
+      "195,105 195,300 205,300 205,105",
+    );
+    const gap = layer.querySelector('mask rect[fill="black"]')!;
+    const transform = "rotate(90, 200, 107.5)";
+    expect(gap.getAttribute("width")).toBe("5");
+    expect(gap.getAttribute("transform")).toBe(transform);
+    expect(buildExportSvg(editorPlan).markup).toContain(
+      `width="5" height="18" transform="${transform}" fill="black"`,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    down(1, 200, 107.5);
+    up(1, 200, 107.5);
+    const selection = canvas.querySelector('[data-layer="selection"] rect');
+    expect(selection?.getAttribute("transform")).toBe(transform);
+    expect(
+      screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" }).value,
+    ).toBe("5");
+
+    down(1, 175, 121);
+    move(1, 225, 106);
+    up(1, 225, 106);
+    expect(useApp.getState().selectedWalls).toEqual(new Set(["partition"]));
+    expect(useApp.getState().selectedItems).toEqual(
+      new Set([editorPlan.items[0].id]),
+    );
+  });
+
+  it("lets a stale passage tab keep editing and shows how to export its unsaved plan", () => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    const passage = {
+      id: "first-passage",
+      type: "passage" as const,
+      thickness: 18,
+      wallAttach: { wallId: "host", offset: 140, length: 60 },
+      props: {},
+    };
+    plan.items = [passage];
+    setupEditor({ plan, tool: "select" });
+
+    const otherTab = loadPersistedDraft()!;
+    const second = {
+      ...passage,
+      id: "second-passage",
+      wallAttach: { ...passage.wallAttach, offset: 240 },
+    };
+    savePersistedHistory(
+      commit(otherTab.history, {
+        ...otherTab.history.present,
+        items: [passage, second],
+      }),
+      otherTab.source,
+    );
+
+    act(() => {
+      useApp.getState().selectWall("host");
+      useApp.getState().nudgeSelectedWallThickness(10);
+    });
+
+    expect(useApp.getState().plan.walls[0].thickness).toBe(20);
+    expect(
+      screen.getByText(/Autosave is paused here/).getAttribute("role"),
+    ).toBe("alert");
+    expect(loadPersistedHistory()?.present.items).toEqual([passage, second]);
+    expect(loadPersistedHistory()?.present.walls[0].thickness).toBe(10);
+  });
+
+  it("paints two distinct passages beside a trimmed junction and selects each gap", () => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      { ...wall(0, 100, 200, 100, "left"), thickness: 20 },
+      { ...wall(200, 100, 400, 100, "right"), thickness: 20 },
+      wall(200, 100, 200, 300, "partition"),
+    ];
+    plan.items = [
+      {
+        id: "outside",
+        type: "passage",
+        thickness: 18,
+        wallAttach: { wallId: "partition", offset: 10, length: 5 },
+        props: {},
+      },
+      {
+        id: "at-junction",
+        type: "passage",
+        thickness: 18,
+        wallAttach: { wallId: "partition", offset: 0, length: 5 },
+        props: {},
+      },
+    ];
+    setupEditor({ plan, tool: "select" });
+
+    const cutouts = [...canvas.querySelectorAll('mask rect[fill="black"]')];
+    const expected = ["rotate(90, 200, 112.5)", "rotate(90, 200, 122.5)"];
+    expect(
+      cutouts.map((rect) => rect.getAttribute("transform")).sort(),
+    ).toEqual(expected);
+    expect(cutouts.map((rect) => rect.getAttribute("width"))).toEqual([
+      "5",
+      "5",
+    ]);
+    const { markup } = buildExportSvg(useApp.getState().plan);
+    for (const transform of expected) {
+      expect(markup).toContain(
+        `width="5" height="18" transform="${transform}" fill="black"`,
+      );
+    }
+
+    down(1, 200, 112.5);
+    up(1, 200, 112.5);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["at-junction"]));
+    expect(
+      canvas
+        .querySelector('[data-layer="selection"] rect')
+        ?.getAttribute("transform"),
+    ).toBe(expected[0]);
+    down(1, 200, 122.5);
+    up(1, 200, 122.5);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["outside"]));
+    expect(
+      canvas
+        .querySelector('[data-layer="selection"] rect')
+        ?.getAttribute("transform"),
+    ).toBe(expected[1]);
+  });
+
+  it("selects a window drawn over a passage and can still select the clear span", () => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    plan.items = [
+      {
+        id: "window",
+        type: "window",
+        thickness: 18,
+        wallAttach: { wallId: "host", offset: 140, length: 80 },
+        props: {},
+      },
+      {
+        id: "passage",
+        type: "passage",
+        thickness: 18,
+        wallAttach: { wallId: "host", offset: 140, length: 85 },
+        props: {},
+      },
+    ];
+    setupEditor({ plan, tool: "select" });
+    const width = () =>
+      screen.getByRole<HTMLInputElement>("spinbutton", { name: "Width" }).value;
+    down(1, 180, 100);
+    up(1, 180, 100);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["window"]));
+    expect(width()).toBe("80");
+
+    down(1, 223, 100);
+    up(1, 223, 100);
+    expect(useApp.getState().selectedItems).toEqual(new Set(["passage"]));
+    expect(width()).toBe("85");
   });
 
   it.each([

@@ -350,10 +350,10 @@ function asItem(v: unknown, i: number): Item {
   }
   const wallAttach = asWallAttachment(v.wallAttach, `items[${i}].wallAttach`);
 
-  if (v.type === "window") {
+  if (v.type === "window" || v.type === "passage") {
     return {
       id: v.id,
-      type: "window",
+      type: v.type,
       wallAttach,
       thickness: v.thickness,
       props: {},
@@ -371,7 +371,9 @@ function asItem(v: unknown, i: number): Item {
       props: { hingeEdge, swingSide },
     };
   }
-  throw new PlanParseError(`items[${i}].type must be "door" or "window"`);
+  throw new PlanParseError(
+    `items[${i}].type must be "door", "window" or "passage"`,
+  );
 }
 
 /**

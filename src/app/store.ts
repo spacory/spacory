@@ -84,11 +84,10 @@ import { throttle } from "../util/throttle";
 import {
   commit as commitHistory,
   createHistory,
-  type History,
   redo as redoHistory,
   undo as undoHistory,
 } from "./history";
-import { loadPersistedHistory, savePersistedHistory } from "./persistence";
+import { loadPersistedDraft, savePersistedHistory } from "./persistence";
 import { newPlanId, planEntityIds, planIdAllocator } from "./planIds";
 import { isPlanLabelText } from "./planLabel";
 import { isRoomNameTooLong, MAX_ROOM_NAME_LENGTH } from "./roomName";
@@ -146,8 +145,7 @@ export type Tool =
   | "outline"
   | "stairs"
   | "cabinets"
-  | "window"
-  | "door"
+  | Item["type"]
   | "label"
   | "pan"
   | FixtureType;
@@ -182,6 +180,7 @@ interface AppState {
   plan: Plan;
   /** Changes only when a project is loaded and replaces the undo timeline. */
   projectRevision: number;
+  autosaveError: "conflict" | "failed" | null;
   tool: Tool;
   view: ViewState;
   /** Canvas size in CSS pixels, mirrored from the SVG element (FloorPlan). */
@@ -422,12 +421,17 @@ export function selectOpeningForProperties(state: AppState): Item | undefined {
 
 // Diff-based undo history (see history.ts). Rehydrate the autosaved history on
 // startup; else start fresh. Reassigned wholesale on each mutation.
-let history: History =
-  loadPersistedHistory() ?? createHistory(createInitialPlan());
+let { history, source } = loadPersistedDraft() ?? {
+  history: createHistory(createInitialPlan()),
+  source: { kind: "shared" },
+};
 
 /** Autosave the whole undo/redo history after every history mutation. */
 function persist() {
-  savePersistedHistory(history);
+  source = savePersistedHistory(history, source) ?? source;
+  const autosaveError = source.autosaveError ?? null;
+  if (useApp.getState().autosaveError !== autosaveError)
+    useApp.setState({ autosaveError });
 }
 
 function mountedObjects(plan: Plan): WallMountedObject[] {
@@ -671,7 +675,7 @@ function resolveOpening(plan: Plan, id: string): EditResult<{ opening: Item }> {
     ? { ok: true, opening }
     : {
         ok: false,
-        error: "Read the plan and use an existing door or window ID.",
+        error: "Read the plan and use an existing opening ID.",
       };
 }
 
@@ -708,7 +712,7 @@ function prepareOpeningCommit(
     return {
       ok: false,
       error:
-        "This edit would remove another door, window or fixture at a wall junction. Shorten the affected opening or fixture so it fits on one wall segment, or move the junction, then retry.",
+        "This edit would remove another door, window, passage or fixture at a wall junction. Shorten the affected opening or fixture so it fits on one wall segment, or move the junction, then retry.",
     };
   return { ok: true, prepared };
 }
@@ -1228,7 +1232,7 @@ function translateCabinetGroupMounts(
 
   const paintedWalls = paintedWallPolygons(computeWallGeometry(walls));
   for (const object of byOriginal.values()) {
-    if (object.type === "door" || object.type === "window") continue;
+    if (!("depth" in object)) continue;
     const conflict = fixtureConflict(next, object, paintedWalls);
     if (conflict) return { plan, delta: { x: 0, y: 0 }, conflict };
   }
@@ -1393,6 +1397,7 @@ function translatePlanSelection(
 export const useApp = create<AppState>((set, get) => ({
   plan: history.present,
   projectRevision: 0,
+  autosaveError: null,
   tool: "wall",
   view: loadPersistedView() ?? DEFAULT_VIEW,
   canvasSize: { width: 800, height: 600 },

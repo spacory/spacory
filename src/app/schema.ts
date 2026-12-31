@@ -103,7 +103,18 @@ export interface WindowItem extends ItemBase {
   props: WindowProps;
 }
 
-export type Item = DoorItem | WindowItem;
+export interface PassageItem extends ItemBase {
+  type: "passage";
+  props: Record<string, never>;
+}
+
+export type Item = DoorItem | WindowItem | PassageItem;
+
+export const OPENING_TYPES = ["door", "window", "passage"] as const;
+
+export function isOpeningType(value: unknown): value is Item["type"] {
+  return OPENING_TYPES.some((type) => type === value);
+}
 
 export const FIXTURE_TYPES = [
   "sink",

@@ -1,4 +1,4 @@
-import type { Plan } from "@app/schema";
+import { isOpeningType, OPENING_TYPES, type Plan } from "@app/schema";
 import { resolveOpeningHost, useApp } from "@app/store";
 import { MIN_OPENING_WIDTH } from "@geometry/opening";
 import { getPointOnWall, getWallLength } from "@geometry/wall";
@@ -48,12 +48,12 @@ export const openingTools = [
     {
       name: "add_opening",
       description:
-        "Insert a door or window on an existing continuous host wall. Draw the complete wall first and use its current wall ID. Never leave a gap between disconnected wall segments for an opening. Offset (cm) is measured from the selected wall segment's a endpoint toward b. The opening must fit on that segment. This preserves logical room boundaries. Inspect wallChanges for any normalized junctions or attachments.",
+        "Insert a door, window, or open passage on an existing continuous host wall. Use passage for a clear gap. Draw the complete wall first and use its current wall ID. Never leave a gap between disconnected wall segments for an opening. Offset (cm) is measured from the selected wall segment's a endpoint toward b. The opening must fit on that segment. This preserves logical room boundaries. Inspect wallChanges for any normalized junctions or attachments.",
       execute(input) {
         if (
           !isObject(input) ||
           !hasOnlyKeys(input, ["type", "wallId", "offset", "width"]) ||
-          (input.type !== "door" && input.type !== "window") ||
+          !isOpeningType(input.type) ||
           !isId(input.wallId) ||
           typeof input.offset !== "number" ||
           !Number.isFinite(input.offset) ||
@@ -62,7 +62,7 @@ export const openingTools = [
         ) {
           return {
             ok: false,
-            error: `Provide type door or window, an existing wallId, a nonnegative offset and a width of at least ${MIN_OPENING_WIDTH} cm.`,
+            error: `Provide type door, window, or passage, an existing wallId, a nonnegative offset and a width of at least ${MIN_OPENING_WIDTH} cm.`,
           };
         }
         const { plan, placeOpening } = useApp.getState();
@@ -86,7 +86,7 @@ export const openingTools = [
       },
     },
     {
-      type: { type: "string", enum: ["door", "window"] },
+      type: { type: "string", enum: [...OPENING_TYPES] },
       wallId: {
         ...idSchema,
         description: "ID of a continuous host wall segment from get_plan.",
@@ -104,7 +104,7 @@ export const openingTools = [
     {
       name: "update_opening",
       description:
-        "Resize a wall-hosted door or window, or set a door's hinge edge or swing side. Width is in cm along the existing continuous host; the editor clamps an oversized width and moves its offset only as needed to fit. Hinge start is nearer wall endpoint a. Inside swings toward the normal (-dy, dx) of the directed wall a to b. Inspect wallChanges for any normalized junctions or attachments.",
+        "Resize a wall-hosted opening, or set a door's hinge edge or swing side. Width is in cm along the existing continuous host; the editor clamps an oversized width and moves its offset only as needed to fit. Hinge start is nearer wall endpoint a. Inside swings toward the normal (-dy, dx) of the directed wall a to b. Inspect wallChanges for any normalized junctions or attachments.",
       execute(input) {
         if (
           !isObject(input) ||
@@ -152,7 +152,7 @@ export const openingTools = [
     {
       name: "remove_opening",
       description:
-        "Remove a wall-hosted door or window by its opening ID. The continuous host wall and its room boundaries remain. Inspect wallChanges for any normalized junctions or attachments.",
+        "Remove a wall-hosted opening by its ID. The continuous host wall and its room boundaries remain. Inspect wallChanges for any normalized junctions or attachments.",
       execute(input) {
         if (
           !isObject(input) ||
@@ -161,7 +161,7 @@ export const openingTools = [
         ) {
           return {
             ok: false,
-            error: "Provide the openingId of an existing door or window.",
+            error: "Provide the openingId of an existing opening.",
           };
         }
         const { plan, removeOpening } = useApp.getState();

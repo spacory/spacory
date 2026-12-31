@@ -2,6 +2,7 @@ import {
   type DoorItem,
   type Item,
   isDoor,
+  isOpeningType,
   type Point,
   type Wall,
   type WallAttachment,
@@ -9,6 +10,8 @@ import {
   type WindowItem,
 } from "@app/schema";
 import { pointsEqual } from "./connectivity";
+import type { WallGeometry, WallQuad } from "./junction";
+import { OPENING_PAINT_PADDING } from "./opening";
 import {
   getPointOnWall,
   getWallAngle,
@@ -48,12 +51,31 @@ export interface DoorGeometry {
 
 export const DOOR_HINGE_RADIUS = 3;
 
-function openingRect(
+type OpeningShape = Pick<Item, "type" | "wallAttach" | "thickness">;
+
+function paintedWallSpan(wall: Wall, [aLeft, bLeft, bRight, aRight]: WallQuad) {
+  const starts = [aLeft, aRight].map((p) => projectPointToWall(p, wall).offset);
+  const ends = [bLeft, bRight].map((p) => projectPointToWall(p, wall).offset);
+  const start = Math.max(...starts);
+  const end = Math.min(...ends);
+  // A short, skewed wall may have no span that covers both faces.
+  return start < end
+    ? { start, end }
+    : { start: Math.min(...starts), end: Math.max(...ends) };
+}
+
+export function getOpeningRect(
+  item: OpeningShape,
   wall: Wall,
-  offset: number,
-  length: number,
-  thickness: number,
+  {
+    offset,
+    length,
+  }: Pick<WallAttachment, "offset" | "length"> = item.wallAttach,
 ): OpeningRect {
+  const thickness =
+    item.type === "passage"
+      ? wall.thickness + OPENING_PAINT_PADDING
+      : item.thickness;
   const angle = getWallAngle(wall);
   const c = getPointOnWall(wall, offset + length / 2);
   return {
@@ -71,22 +93,147 @@ export function getWindowGeometry(
   item: WindowItem,
   wall: Wall,
 ): WindowGeometry {
-  const { offset, length } = item.wallAttach;
-  const rect = openingRect(wall, offset, length, item.thickness);
+  const rect = getOpeningRect(item, wall);
   return {
     rect,
     midline: {
-      x1: rect.cx - length / 2,
+      x1: rect.x,
       y1: rect.cy,
-      x2: rect.cx + length / 2,
+      x2: rect.cx + rect.width / 2,
       y2: rect.cy,
     },
   };
 }
 
+/** Fit colliding cutouts together so junction trim cannot erase their spacing. */
+export function fitWallPassages<T extends OpeningShape>(
+  passages: readonly T[],
+  wall: Wall,
+  polygon: WallQuad,
+): Map<T, OpeningRect> {
+  const { start, end } = paintedWallSpan(wall, polygon);
+  const available = end - start;
+  const ordered = passages.toSorted(
+    (a, b) => a.wallAttach.offset - b.wallAttach.offset,
+  );
+  const place = (first: number, last: number, to: number) => {
+    const from = ordered[first].wallAttach.offset;
+    const span = to - from;
+    // Keep individual widths whenever the group fits. On a short wall, fit
+    // the whole group proportionally to retain its internal gaps and order.
+    const scale =
+      first < last && available > 0 && span > available ? available / span : 1;
+    const width = span * scale;
+    const lastStart = end - width;
+    const offset = Math.max(
+      Math.min(start, lastStart),
+      Math.min(from, Math.max(start, lastStart)),
+    );
+    return { first, last, from, to, offset, width, scale };
+  };
+
+  const groups: ReturnType<typeof place>[] = [];
+  for (const [index, { wallAttach }] of ordered.entries()) {
+    let group = place(index, index, wallAttach.offset + wallAttach.length);
+    let previous = groups.at(-1);
+    // Fitting a group can move it again, including toward the previous group
+    // when the far end of the wall is trimmed.
+    while (
+      previous &&
+      (previous.to >= group.from ||
+        previous.offset + previous.width >= group.offset)
+    ) {
+      groups.pop();
+      group = place(previous.first, index, Math.max(previous.to, group.to));
+      previous = groups.at(-1);
+    }
+    groups.push(group);
+  }
+
+  const rects = new Map<T, OpeningRect>();
+  for (const { first, last, from, offset, scale } of groups) {
+    for (const item of ordered.slice(first, last + 1)) {
+      rects.set(
+        item,
+        getOpeningRect(item, wall, {
+          offset: offset + (item.wallAttach.offset - from) * scale,
+          length: item.wallAttach.length * scale,
+        }),
+      );
+    }
+  }
+  return rects;
+}
+
+export function getPassageRects(
+  items: Item[],
+  wallsById: ReadonlyMap<string, Wall>,
+  polygons: WallGeometry["walls"],
+): Map<string, OpeningRect> {
+  const byWall = new Map<string, Item[]>();
+  for (const item of items) {
+    if (item.type !== "passage") continue;
+    const { wallId } = item.wallAttach;
+    const list = byWall.get(wallId);
+    if (list) list.push(item);
+    else byWall.set(wallId, [item]);
+  }
+  const rects = new Map<string, OpeningRect>();
+  for (const [wallId, passages] of byWall) {
+    const wall = wallsById.get(wallId);
+    const polygon = polygons.get(wallId);
+    if (!wall || !polygon) continue;
+    for (const [item, rect] of fitWallPassages(passages, wall, polygon)) {
+      rects.set(item.id, rect);
+    }
+  }
+  return rects;
+}
+
+export function getPassageMasks(
+  items: Item[],
+  polygons: WallGeometry["walls"],
+  passageRects: ReadonlyMap<string, OpeningRect>,
+) {
+  const masks = new Map<
+    string,
+    {
+      bounds: { x: number; y: number; width: number; height: number };
+      cutouts: { id: string; rect: OpeningRect }[];
+    }
+  >();
+  for (const item of items) {
+    const rect = passageRects.get(item.id);
+    if (!rect) continue;
+    const { wallId } = item.wallAttach;
+    const polygon = polygons.get(wallId);
+    if (!polygon) continue;
+    let mask = masks.get(wallId);
+    if (!mask) {
+      const xs = polygon.map((p) => p.x);
+      const ys = polygon.map((p) => p.y);
+      const minX = Math.min(...xs);
+      const minY = Math.min(...ys);
+      // Extend the opaque rectangle past the quad to preserve its antialiasing.
+      mask = {
+        bounds: {
+          x: minX - 1,
+          y: minY - 1,
+          width: Math.max(...xs) - minX + 2,
+          height: Math.max(...ys) - minY + 2,
+        },
+        cutouts: [],
+      };
+      masks.set(wallId, mask);
+    }
+    mask.cutouts.push({ id: item.id, rect });
+  }
+  return masks;
+}
+
 export function getDoorGeometry(item: DoorItem, wall: Wall): DoorGeometry {
-  const { offset, length } = item.wallAttach;
-  const rect = openingRect(wall, offset, length, item.thickness);
+  const { length } = item.wallAttach;
+  const rect = getOpeningRect(item, wall);
   const dir = getWallDirection(wall);
   const n = { x: -dir.y, y: dir.x };
 
@@ -280,7 +427,7 @@ export function reconcileItemsToWalls<T extends WallMountedObject>(
   for (const item of items) {
     const wall = wallsById.get(item.wallAttach.wallId);
     if (!wall) {
-      if (item.type === "door" || item.type === "window") result.push(item);
+      if (isOpeningType(item.type)) result.push(item);
       continue;
     }
     const wallLength = getWallLength(wall);

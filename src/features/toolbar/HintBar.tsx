@@ -1,3 +1,4 @@
+import { isOpeningType } from "@app/schema";
 import {
   hasSelectedDoor,
   isWallOnlySelection,
@@ -185,7 +186,7 @@ export function HintBar() {
     text = (
       <span>Click to start, click again to end a wall. Use grid snapping.</span>
     );
-  } else if (tool === "window" || tool === "door") {
+  } else if (isOpeningType(tool)) {
     text = <span>Click start and end along a wall to add a {tool}.</span>;
   }
 

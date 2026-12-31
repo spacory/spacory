@@ -5,6 +5,7 @@ import {
   clearPersistedHistory,
   FIXTURE_HISTORY_STORAGE_KEY,
   HISTORY_STORAGE_KEY,
+  loadPersistedDraft,
   loadPersistedHistory,
   PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
   savePersistedHistory,
@@ -12,6 +13,7 @@ import {
 import {
   createInitialPlan,
   type FreeFixture,
+  type PassageItem,
   type Plan,
   type Staircase,
   type StairFlight,
@@ -70,6 +72,14 @@ const electrical: FreeFixture = {
   depth: 60,
   angle: 0,
   back: { x: 150, y: 120 },
+};
+
+const passage: PassageItem = {
+  id: "passage",
+  type: "passage",
+  thickness: 18,
+  wallAttach: { wallId: "w1", offset: 10, length: 60 },
+  props: {},
 };
 
 afterEach(() => {
@@ -135,6 +145,568 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     savePersistedHistory(createHistory(reloaded.present));
     expect(localStorage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
     expect(loadPersistedHistory()?.future).toEqual([]);
+  });
+
+  it.each([
+    "current plan",
+    "undo",
+    "redo",
+  ])("keeps a preview passage in the %s out of the live save", (location) => {
+    const shared = sampleHistory();
+    savePersistedHistory(shared);
+    const liveSave = localStorage.getItem(HISTORY_STORAGE_KEY);
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const placed = commit(shared, { ...shared.present, items: [passage] });
+    const history =
+      location === "undo"
+        ? commit(placed, shared.present)
+        : location === "redo"
+          ? undo(placed)
+          : placed;
+    savePersistedHistory(history);
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(liveSave);
+    // An older same-origin preview only knows the fixture draft key.
+    const olderPreview = JSON.stringify({
+      format: 3,
+      ...createHistory(planNamed("Older preview edit", 450)),
+    });
+    localStorage.setItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY, olderPreview);
+    const saved = loadPersistedHistory()!;
+    const withPassage =
+      location === "undo"
+        ? undo(saved)
+        : location === "redo"
+          ? redo(saved)
+          : saved;
+    expect(withPassage.present.items).toEqual([passage]);
+    expect(localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY)).toBe(
+      olderPreview,
+    );
+
+    vi.stubGlobal("location", { pathname: "/spacory/" });
+    const live = loadPersistedHistory()!;
+    expect(live.present.items).toEqual([]);
+    expect(live.past).toEqual(shared.past);
+    expect(live.future).toEqual(shared.future);
+  });
+
+  it("recovers a shared passage redo for the preview when live already has a fixture draft", () => {
+    const storage = localStorage;
+    const live = createHistory({
+      ...planNamed("Live fixture draft", 500),
+      fixtures: [electrical],
+    });
+    savePersistedHistory(live);
+    const liveSave = localStorage.getItem(FIXTURE_HISTORY_STORAGE_KEY);
+    const preview = createHistory(planNamed("Previous passage preview", 300));
+    const undone = undo(
+      commit(preview, { ...preview.present, items: [passage] }),
+    );
+    const legacy = JSON.stringify({ format: 3, ...undone });
+    storage.setItem(HISTORY_STORAGE_KEY, legacy);
+
+    const write = vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
+      throw new Error("QuotaExceededError");
+    });
+    const liveDraft = {
+      meta: { name: "Live fixture draft" },
+      fixtures: [electrical],
+    };
+    expect(loadPersistedHistory()?.present).toMatchObject(liveDraft);
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(legacy);
+    write.mockRestore();
+    expect(loadPersistedHistory()?.present).toMatchObject(liveDraft);
+    expect(localStorage.getItem(FIXTURE_HISTORY_STORAGE_KEY)).toBe(liveSave);
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBeNull();
+    savePersistedHistory(createHistory(planNamed("New live plan", 600)));
+
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const { history: recovered, source } = loadPersistedDraft()!;
+    expect(recovered.present.meta.name).toBe("Previous passage preview");
+    expect(redo(recovered).present.items).toEqual([passage]);
+
+    const replacement = createHistory(planNamed("New preview plan", 420));
+    const shared = localStorage.getItem(HISTORY_STORAGE_KEY);
+    savePersistedHistory(replacement, source);
+    expect(loadPersistedHistory()?.present.meta.name).toBe("New preview plan");
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
+  });
+
+  it.each([
+    "passage",
+    "fixture",
+  ] as const)("updates an existing live %s draft when there is no quota to recover an older preview", (kind) => {
+    vi.stubGlobal("location", { pathname: "/spacory/" });
+    const storage = localStorage;
+    const live = planNamed("Live draft", 500);
+    savePersistedHistory(
+      createHistory(
+        kind === "passage"
+          ? { ...live, items: [passage] }
+          : { ...live, fixtures: [electrical] },
+      ),
+    );
+    const loaded = loadPersistedDraft()!;
+    const preview = createHistory({
+      ...planNamed("Legacy preview", 300),
+      items: [passage],
+    });
+    const legacy = JSON.stringify({ format: 3, ...preview });
+    storage.setItem(HISTORY_STORAGE_KEY, legacy);
+    const setItem = storage.setItem;
+    const write = vi
+      .spyOn(storage, "setItem")
+      .mockImplementation((key, value) => {
+        if (storage.getItem(key) === null)
+          throw new Error("QuotaExceededError");
+        setItem(key, value);
+      });
+
+    const resized = {
+      ...planNamed("Live wall edit", 650),
+      items: loaded.history.present.items,
+    };
+    savePersistedHistory(
+      kind === "passage"
+        ? commit(loaded.history, resized)
+        : createHistory(resized),
+      loaded.source,
+    );
+
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(legacy);
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(650);
+    write.mockRestore();
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    expect(loadPersistedHistory()?.present.meta.name).toBe("Legacy preview");
+  });
+
+  it("keeps the newer passage draft active when a stale passage tab edits a wall", () => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const first = createHistory({
+      ...planNamed("Preview", 200),
+      items: [passage],
+    });
+    savePersistedHistory(first);
+    const stale = loadPersistedDraft()!;
+    const current = loadPersistedDraft()!;
+    const second: PassageItem = {
+      ...passage,
+      id: "second-passage",
+      wallAttach: { ...passage.wallAttach, offset: 90 },
+    };
+    savePersistedHistory(
+      commit(current.history, {
+        ...current.history.present,
+        items: [passage, second],
+      }),
+      current.source,
+    );
+    const edited = { ...planNamed("Stale wall edit", 230), items: [passage] };
+
+    const blocked = savePersistedHistory(
+      commit(stale.history, edited),
+      stale.source,
+    );
+
+    const latest = loadPersistedHistory()!;
+    expect(latest.present.items).toEqual([passage, second]);
+    expect(latest.present.walls[0].b.x).toBe(200);
+    expect(blocked).toMatchObject({
+      kind: "passage",
+      autosaveError: "conflict",
+    });
+    savePersistedHistory(commit(stale.history, edited), blocked);
+    expect(loadPersistedHistory()?.present.items).toEqual([passage, second]);
+  });
+
+  it("moves a legacy isolated passage save before an older preview can replace it", () => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const preview = createHistory({
+      ...planNamed("Previous isolated preview", 300),
+      items: [passage],
+    });
+    localStorage.setItem(
+      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...preview }),
+    );
+    expect(loadPersistedHistory()?.present.items).toEqual([passage]);
+    localStorage.setItem(
+      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...sampleHistory() }),
+    );
+    expect(loadPersistedHistory()?.present.items).toEqual([passage]);
+  });
+
+  it("retains the recovered preview destination after a failed migration and a wall edit that clears Redo", () => {
+    const storage = localStorage;
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const base = createHistory(planNamed("Preview", 300));
+    const legacy = undo(commit(base, { ...base.present, items: [passage] }));
+    storage.setItem(
+      HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...legacy }),
+    );
+    const write = vi.spyOn(storage, "setItem").mockImplementationOnce(() => {
+      throw new Error("QuotaExceededError");
+    });
+    const loaded = loadPersistedDraft()!;
+    expect(redo(loaded.history).present.items).toEqual([passage]);
+    write.mockRestore();
+
+    savePersistedHistory(
+      commit(loaded.history, planNamed("Resized preview wall", 420)),
+      loaded.source,
+    );
+
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(420);
+    expect(loadPersistedHistory()?.future).toEqual([]);
+    vi.stubGlobal("location", { pathname: "/spacory/" });
+    expect(loadPersistedHistory()).toBeNull();
+  });
+
+  it("rehydrates the latest recovered save from a still-open legacy preview", () => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    for (const width of [300, 420]) {
+      const base = createHistory(planNamed("Legacy preview", width));
+      const saved = commit(base, { ...base.present, items: [passage] });
+      localStorage.setItem(
+        HISTORY_STORAGE_KEY,
+        JSON.stringify({ format: 3, ...saved }),
+      );
+      expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(width);
+      expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBeNull();
+    }
+  });
+
+  it.each([
+    "full history fits in the recovered slot",
+    "only the current plan fits in the recovered slot",
+    "the active recovery marker puts the current plan over quota",
+  ] as const)("autosaves a recovered fixture under quota when %s", async (condition) => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const storage = localStorage;
+    const shared = JSON.stringify({
+      format: 3,
+      ...createHistory({
+        ...planNamed(`Shared preview ${"x".repeat(4096)}`, 300),
+        items: [passage],
+      }),
+    });
+    const fixture = JSON.stringify({
+      format: 3,
+      ...createHistory({
+        ...planNamed("Fixture preview", 420),
+        items: [passage],
+      }),
+    });
+    const quota = shared.length + 2 * fixture.length + 256;
+    const setItem = storage.setItem;
+    vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      let size = value.length;
+      for (let i = 0; i < storage.length; i++) {
+        const existing = storage.key(i)!;
+        if (existing !== key) size += storage.getItem(existing)!.length;
+      }
+      if (size > quota) throw new Error("QuotaExceededError");
+      setItem(key, value);
+    });
+    storage.setItem(HISTORY_STORAGE_KEY, shared);
+    storage.setItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY, fixture);
+
+    const loaded = loadPersistedDraft();
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
+    expect(storage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
+    expect(loaded?.history.present.walls[0].b.x).toBe(420);
+    expect(loaded?.source).toEqual({
+      kind: "passage",
+      text: fixture,
+      startupSharedText: shared,
+    });
+
+    vi.resetModules();
+    const { useApp } = await import("./store");
+    const editor = useApp.getState();
+    expect(editor.plan.walls[0].b.x).toBe(420);
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
+
+    editor.beginLiveDrag();
+    editor.moveWallEndpointLive({ wallId: "w1", end: "b" }, { x: 1000, y: 0 });
+
+    // Fill the same storage budget after recovery so it has just enough space
+    // for the designated payload. Keep the cap and filler through reload.
+    const currentOnly = {
+      format: 3,
+      toiletHistoryNormalized: true,
+      ...createHistory(useApp.getState().plan),
+    };
+    const currentOnlySize = JSON.stringify(currentOnly).length;
+    const activeCurrentOnlySize = JSON.stringify({
+      ...currentOnly,
+      activePassageRecovery: true,
+    }).length;
+    const available = {
+      "full history fits in the recovered slot":
+        fixture.length + currentOnlySize,
+      "only the current plan fits in the recovered slot": activeCurrentOnlySize,
+      "the active recovery marker puts the current plan over quota":
+        currentOnlySize,
+    }[condition];
+    storage.setItem("other", "x".repeat(quota - shared.length - available));
+
+    editor.commitPlan();
+    expect(useApp.getState().plan.walls[0].b.x).toBe(1000);
+
+    vi.resetModules();
+    const { useApp: reloaded } = await import("./store");
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
+
+    if (
+      condition ===
+      "the active recovery marker puts the current plan over quota"
+    ) {
+      expect(reloaded.getState().plan.walls[0].b.x).toBe(420);
+      expect(storage.getItem("spacory.history.passages.recovered")).toBe(
+        fixture,
+      );
+      expect(useApp.getState().autosaveError).toBe("failed");
+
+      storage.removeItem("other");
+      editor.setMeasurementSystem("imperial");
+      expect(useApp.getState().autosaveError).toBeNull();
+      expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(1000);
+    } else {
+      expect(reloaded.getState().plan.walls[0].b.x).toBe(1000);
+      reloaded.getState().undo();
+      expect(reloaded.getState().plan.walls[0].b.x).toBe(
+        condition === "full history fits in the recovered slot" ? 420 : 1000,
+      );
+      expect(useApp.getState().autosaveError).toBeFalsy();
+    }
+  });
+
+  it("keeps an in-place autosave active as distinct legacy drafts are recovered", () => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const storage = localStorage;
+    const fixture = { ...planNamed("Fixture preview", 420), items: [passage] };
+    storage.setItem(
+      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...createHistory(fixture) }),
+    );
+    const loaded = loadPersistedDraft()!;
+    const setItem = storage.setItem;
+    const write = vi
+      .spyOn(storage, "setItem")
+      .mockImplementation((key, value) => {
+        if (key === "spacory.history.passages.preview")
+          throw new Error("QuotaExceededError");
+        setItem(key, value);
+      });
+    savePersistedHistory(
+      commit(loaded.history, { ...fixture, walls: planNamed("", 1000).walls }),
+      loaded.source,
+    );
+    write.mockRestore();
+
+    const shared = JSON.stringify({
+      format: 3,
+      ...createHistory({
+        ...planNamed("Legacy shared", 300),
+        items: [passage],
+      }),
+    });
+    const isolated = JSON.stringify({
+      format: 3,
+      ...createHistory({
+        ...planNamed("Legacy fixture", 500),
+        items: [passage],
+      }),
+    });
+    storage.setItem(HISTORY_STORAGE_KEY, shared);
+    storage.setItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY, isolated);
+
+    const active = loadPersistedDraft()!;
+    expect(active.history.present.walls[0].b.x).toBe(1000);
+    savePersistedHistory(
+      commit(active.history, { ...fixture, walls: planNamed("", 1100).walls }),
+      active.source,
+    );
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(1100);
+    const recovered = [
+      storage.getItem("spacory.history.passages.recovered.1"),
+      storage.getItem("spacory.history.passages.recovered.shared"),
+    ];
+    expect(recovered).toContain(shared);
+    expect(recovered).toContain(isolated);
+  });
+
+  it.each([
+    "one step",
+    "shared copy first",
+    "fixture copy first",
+  ] as const)("prefers the shared draft after recovery in %s", (order) => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const storage = localStorage;
+    const legacy = (name: string, width: number) =>
+      JSON.stringify({
+        format: 3,
+        ...createHistory({ ...planNamed(name, width), items: [passage] }),
+      });
+    const fixture = legacy(`Fixture ${"x".repeat(4096)}`, 420);
+    const shared = legacy("Newer shared", 950);
+    storage.setItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY, fixture);
+    storage.setItem(HISTORY_STORAGE_KEY, shared);
+
+    if (order !== "one step") {
+      const fixtureBlocked = order === "shared copy first";
+      const blocked = fixtureBlocked ? fixture : shared;
+      const blockedKey = fixtureBlocked
+        ? PREVIEW_FIXTURE_HISTORY_STORAGE_KEY
+        : HISTORY_STORAGE_KEY;
+      const copiedKey = fixtureBlocked
+        ? HISTORY_STORAGE_KEY
+        : PREVIEW_FIXTURE_HISTORY_STORAGE_KEY;
+      const setItem = storage.setItem;
+      const write = vi
+        .spyOn(storage, "setItem")
+        .mockImplementation((key, value) => {
+          if (value === blocked) throw new Error("QuotaExceededError");
+          setItem(key, value);
+        });
+      loadPersistedDraft();
+      expect(storage.getItem(blockedKey)).toBe(blocked);
+      expect(storage.getItem(copiedKey)).toBeNull();
+      write.mockRestore();
+    }
+
+    expect(loadPersistedDraft()?.history.present.walls[0].b.x).toBe(950);
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBeNull();
+    expect(storage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY)).toBeNull();
+    const drafts = Array.from({ length: storage.length }, (_, i) =>
+      storage.getItem(storage.key(i)!),
+    );
+    expect(drafts).toHaveLength(2);
+    expect(drafts).toEqual(expect.arrayContaining([fixture, shared]));
+  });
+
+  it.each([
+    HISTORY_STORAGE_KEY,
+    PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+  ])("retries cleanup of %s without writing another recovery copy", (key) => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const storage = localStorage;
+    const legacy = JSON.stringify({
+      format: 3,
+      ...createHistory({
+        ...planNamed("Fixture preview", 420),
+        items: [passage],
+      }),
+    });
+    storage.setItem(key, legacy);
+    const recoveryKey =
+      key === HISTORY_STORAGE_KEY
+        ? "spacory.history.passages.recovered.shared"
+        : "spacory.history.passages.recovered";
+    vi.spyOn(storage, "removeItem").mockImplementationOnce(() => {
+      throw new Error("Cleanup failed");
+    });
+    const write = vi.spyOn(storage, "setItem");
+
+    expect(loadPersistedHistory()?.present.meta.name).toBe("Fixture preview");
+    expect(storage.getItem(key)).toBe(legacy);
+    expect(storage.getItem(recoveryKey)).toBe(legacy);
+
+    expect(loadPersistedHistory()?.present.meta.name).toBe("Fixture preview");
+    expect(storage.getItem(key)).toBeNull();
+    expect(write).toHaveBeenCalledExactlyOnceWith(recoveryKey, legacy);
+  });
+
+  it.each([
+    HISTORY_STORAGE_KEY,
+    PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+  ])("recovers a legacy passage from %s without replacing the active preview", (key) => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const active = createHistory({
+      ...planNamed("Active preview", 420),
+      items: [passage],
+    });
+    savePersistedHistory(active);
+    const loaded = loadPersistedDraft()!;
+    const legacy = createHistory({
+      ...planNamed("Legacy preview", 300),
+      items: [passage],
+    });
+    const savedLegacy = JSON.stringify({ format: 3, ...legacy });
+    localStorage.setItem(key, savedLegacy);
+
+    expect(loadPersistedHistory()?.present.meta.name).toBe("Active preview");
+    expect(localStorage.getItem(key)).toBeNull();
+    const recoveryKey =
+      key === HISTORY_STORAGE_KEY
+        ? "spacory.history.passages.recovered.shared"
+        : "spacory.history.passages.recovered";
+    expect(localStorage.getItem(recoveryKey)).toBe(savedLegacy);
+
+    const saved = savePersistedHistory(
+      commit(loaded.history, planNamed("Resized active preview", 480)),
+      loaded.source,
+    );
+    expect(saved).toMatchObject({ kind: "passage" });
+    expect(saved?.autosaveError).toBeUndefined();
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(480);
+  });
+
+  it("migrates a passage saved to the legacy fixture slot after a preview tab opened", () => {
+    const shared = sampleHistory();
+    savePersistedHistory(shared);
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const loaded = loadPersistedDraft()!;
+    const legacy = commit(shared, { ...shared.present, items: [passage] });
+    localStorage.setItem(
+      PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
+      JSON.stringify({ format: 3, ...legacy }),
+    );
+
+    savePersistedHistory(
+      commit(loaded.history, planNamed("Wall edit", 480)),
+      loaded.source,
+    );
+
+    expect(loadPersistedHistory()?.present.items).toEqual([passage]);
+    expect(
+      localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY),
+    ).toBeNull();
+  });
+
+  it.each([
+    ["shared", HISTORY_STORAGE_KEY],
+    ["fixture", PREVIEW_FIXTURE_HISTORY_STORAGE_KEY],
+  ] as const)("reports a conflict when a stale %s tab edits a wall after another tab adds a passage", (kind, key) => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-201/" });
+    const initial = sampleHistory();
+    const draft =
+      kind === "fixture"
+        ? commit(initial, { ...initial.present, fixtures: [electrical] })
+        : initial;
+    savePersistedHistory(draft);
+    const original = localStorage.getItem(key);
+    const passageTab = loadPersistedDraft()!;
+    const wallTab = loadPersistedDraft()!;
+    expect(wallTab.source.kind).toBe(kind);
+    savePersistedHistory(
+      commit(passageTab.history, {
+        ...passageTab.history.present,
+        items: [passage],
+      }),
+      passageTab.source,
+    );
+    const wallEdit = commit(wallTab.history, planNamed("Wall edit", 480));
+    const blocked = savePersistedHistory(wallEdit, wallTab.source);
+    expect(blocked).toMatchObject({ kind, autosaveError: "conflict" });
+    expect(savePersistedHistory(wallEdit, blocked)).toEqual(blocked);
+
+    expect(loadPersistedHistory()?.present.items).toEqual([passage]);
+    expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(200);
+    expect(localStorage.getItem(key)).toBe(original);
   });
 
   it("keeps later live edits across the upgrade while a preview can resume its fixture draft", () => {

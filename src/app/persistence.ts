@@ -1,6 +1,6 @@
 import { applyPatch, compare, type Operation } from "fast-json-patch";
 import { uid } from "../util/uid";
-import type { History } from "./history";
+import { createHistory, type History } from "./history";
 import { coercePlan } from "./io";
 import type { Plan } from "./schema";
 
@@ -8,6 +8,12 @@ import type { Plan } from "./schema";
 export const HISTORY_STORAGE_KEY = "spacory.history";
 export const FIXTURE_HISTORY_STORAGE_KEY = "spacory.history.fixtures.live";
 export const PREVIEW_FIXTURE_HISTORY_STORAGE_KEY = "spacory.history.fixtures";
+const PASSAGE_HISTORY_STORAGE_KEY = "spacory.history.passages.live";
+const PREVIEW_PASSAGE_HISTORY_STORAGE_KEY = "spacory.history.passages.preview";
+const RECOVERED_PASSAGE_HISTORY_STORAGE_KEY =
+  "spacory.history.passages.recovered";
+const RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY =
+  "spacory.history.passages.recovered.shared";
 
 /** The live editor and PR previews share the autosave key and envelope. */
 const HISTORY_FORMAT = 3;
@@ -17,6 +23,7 @@ type FixtureSave = { key: string; revision: string | null };
 type HistoryMetadata = {
   fixtureRevision?: string;
   replacedFixtureSave?: FixtureSave;
+  activePassageRecovery?: true;
 };
 
 function isPreviewEditor(): boolean {
@@ -29,6 +36,12 @@ function fixtureHistoryKey(preview: boolean): string {
   return preview
     ? PREVIEW_FIXTURE_HISTORY_STORAGE_KEY
     : FIXTURE_HISTORY_STORAGE_KEY;
+}
+
+function passageHistoryKey(preview: boolean): string {
+  return preview
+    ? PREVIEW_PASSAGE_HISTORY_STORAGE_KEY
+    : PASSAGE_HISTORY_STORAGE_KEY;
 }
 
 function fixtureRevision(): string {
@@ -64,9 +77,7 @@ function asPatchList(value: unknown): Operation[][] {
     : [];
 }
 
-function hasLiveFixtures(plan: Pick<Plan, "fixtures"> | null): boolean {
-  if (!plan || typeof plan !== "object") return false;
-  const { fixtures } = plan;
+function hasLiveFixtures(fixtures: Plan["fixtures"]): boolean {
   return (
     fixtures === undefined ||
     (Array.isArray(fixtures) &&
@@ -79,38 +90,47 @@ function hasLiveFixtures(plan: Pick<Plan, "fixtures"> | null): boolean {
   );
 }
 
-function touchesFixtures(path: unknown): boolean {
-  return (
+function historySupports<T extends "items" | "fixtures">(
+  { present, past, future }: History,
+  field: T,
+  supports: (value: Plan[T]) => boolean,
+): boolean {
+  if (!supports(present[field])) return false;
+  const root = `/${field}`;
+  const touchesField = (path: unknown) =>
     path === "" ||
-    path === "/fixtures" ||
-    (typeof path === "string" && path.startsWith("/fixtures/"))
-  );
-}
+    path === root ||
+    (typeof path === "string" && path.startsWith(`${root}/`));
 
-function canShareHistory({ present, past, future }: History): boolean {
-  if (!hasLiveFixtures(present)) return false;
-
-  // Replay only the fixture subtree. Whole-document patches still take effect,
-  // and a width/type/mount change is checked together with the rest of its step.
+  // Replay just the relevant subtree, including whole-document patches.
   return [past, future].every((stack) => {
-    let plan: Pick<Plan, "fixtures"> =
-      present.fixtures === undefined ? {} : { fixtures: present.fixtures };
+    let plan = { [field]: present[field] } as Pick<Plan, T>;
     try {
       for (let i = stack.length - 1; i >= 0; i--) {
         const patches = stack[i].filter(
           (op) =>
-            touchesFixtures(op?.path) ||
-            (op && "from" in op && touchesFixtures(op.from)),
+            touchesField(op?.path) ||
+            (op && "from" in op && touchesField(op.from)),
         );
         if (!patches.length) continue;
         plan = applyPatch(plan, patches, true, false).newDocument;
-        if (!hasLiveFixtures(plan)) return false;
+        if (!plan || !supports(plan[field])) return false;
       }
     } catch {
       return false;
     }
     return true;
   });
+}
+
+function supportsLegacyOpenings(history: History): boolean {
+  return historySupports(
+    history,
+    "items",
+    (items) =>
+      Array.isArray(items) &&
+      items.every((item) => item?.type === "door" || item?.type === "window"),
+  );
 }
 
 function containsToilet(fixtures: unknown): boolean {
@@ -174,6 +194,7 @@ function readHistoryEnvelope(storage: Storage, key: string) {
       fixtureRevision:
         typeof raw.fixtureRevision === "string" ? raw.fixtureRevision : null,
       replacedFixtureSave: raw.replacedFixtureSave as FixtureSave | undefined,
+      activePassageRecovery: raw.activePassageRecovery === true,
     };
   } catch {
     return null;
@@ -227,35 +248,195 @@ function readStoredHistory(storage: Storage, key: string) {
   }
 }
 
-/** Rehydrate the current draft and move any incompatible older preview save. */
-export function loadPersistedHistory(): History | null {
+type HistoryEnvelope = NonNullable<ReturnType<typeof readHistoryEnvelope>>;
+type PassageDraft = {
+  kind: "passage";
+  text: string | null;
+  startupSharedText?: string;
+};
+type DraftSource = (
+  | { kind: "shared" }
+  | { kind: "fixture"; text: string | null }
+  | PassageDraft
+) & { autosaveError?: "conflict" | "failed" };
+
+type PersistedDraft = { history: History; source: DraftSource };
+
+function passageSlots(storage: Storage, baseKey: string) {
+  const slots: { key: string; text: string }[] = [];
+  let key = baseKey;
+  for (let index = 1; ; index++) {
+    const text = storage.getItem(key);
+    if (text === null) return { slots, nextKey: key };
+    slots.push({ key, text });
+    key = `${baseKey}.${index}`;
+  }
+}
+
+function latestPassageHistory(
+  storage: Storage,
+  baseKey: string,
+  {
+    activeRecoveryOnly = false,
+  }: {
+    activeRecoveryOnly?: boolean;
+  } = {},
+) {
+  try {
+    const { slots } = passageSlots(storage, baseKey);
+    for (const { key } of slots.reverse()) {
+      const draft = readStoredHistory(storage, key);
+      if (draft && (!activeRecoveryOnly || draft.activePassageRecovery))
+        return { ...draft, key };
+    }
+  } catch {
+    // Storage access is best-effort.
+  }
+  return null;
+}
+
+function readPassageDrafts<T extends { text: string }>(
+  storage: Storage,
+  preview: boolean,
+  pendingIsolated: T | null,
+  pendingShared: T | null,
+  unchangedSharedText?: string,
+) {
+  const active =
+    latestPassageHistory(storage, passageHistoryKey(preview)) ??
+    (preview
+      ? (latestPassageHistory(storage, RECOVERED_PASSAGE_HISTORY_STORAGE_KEY, {
+          activeRecoveryOnly: true,
+        }) ??
+        latestPassageHistory(
+          storage,
+          RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY,
+          {
+            activeRecoveryOnly: true,
+          },
+        ))
+      : null);
+  const recoveredShared = preview
+    ? latestPassageHistory(
+        storage,
+        RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY,
+      )
+    : null;
+  const preferred =
+    active ??
+    pendingIsolated ??
+    (preview
+      ? ((recoveredShared?.text === unchangedSharedText
+          ? null
+          : recoveredShared) ??
+        latestPassageHistory(storage, RECOVERED_PASSAGE_HISTORY_STORAGE_KEY) ??
+        pendingShared)
+      : null);
+  return {
+    active,
+    preferred,
+    sharedText: preview ? (pendingShared ?? recoveredShared)?.text : undefined,
+  };
+}
+
+function containsLegacyPassage(draft: HistoryEnvelope | null): boolean {
+  if (!draft || !Array.isArray(draft.raw.present?.items)) return false;
+  return !supportsLegacyOpenings({
+    present: draft.raw.present,
+    past: asPatchList(draft.raw.past),
+    future: asPatchList(draft.raw.future),
+  });
+}
+
+function recoverPassages(
+  storage: Storage,
+  sourceKey: string,
+  text: string,
+  destination: string,
+): boolean {
+  try {
+    const { slots, nextKey } = passageSlots(storage, destination);
+    // A previous attempt may have copied the draft before cleanup failed.
+    if (!slots.some((slot) => slot.text === text))
+      storage.setItem(nextKey, text);
+    removeHistory(storage, sourceKey, text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rehydrate a draft and keep its passage storage identity for later edits. */
+export function loadPersistedDraft(): PersistedDraft | null {
   const storage = getStorage();
   if (!storage) return null;
-  const key = fixtureHistoryKey(isPreviewEditor());
+  const preview = isPreviewEditor();
+  const key = fixtureHistoryKey(preview);
+  const recoveryKey = preview
+    ? RECOVERED_PASSAGE_HISTORY_STORAGE_KEY
+    : passageHistoryKey(false);
   const isolated = readStoredHistory(storage, key);
   const shared = readStoredHistory(storage, HISTORY_STORAGE_KEY);
-  if (!shared) return isolated?.history ?? null;
+  const sharedPassage = shared && !supportsLegacyOpenings(shared.source);
+  // Keep the source in the destination key so shared recovery can take
+  // precedence even when quota lets it finish before fixture recovery.
+  const pendingIsolated =
+    isolated &&
+    !supportsLegacyOpenings(isolated.source) &&
+    !recoverPassages(storage, key, isolated.text, recoveryKey);
+  const pendingShared =
+    sharedPassage &&
+    !recoverPassages(
+      storage,
+      HISTORY_STORAGE_KEY,
+      shared.text,
+      RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY,
+    );
+  const { preferred: passage, sharedText } = readPassageDrafts(
+    storage,
+    preview,
+    pendingIsolated ? isolated : null,
+    pendingShared ? shared : null,
+  );
+  if (passage)
+    return {
+      history: passage.history,
+      source: {
+        kind: "passage",
+        text: passage.text,
+        ...(sharedText !== undefined ? { startupSharedText: sharedText } : {}),
+      },
+    };
+  const fixture = isolated
+    ? {
+        history: isolated.history,
+        source: { kind: "fixture" as const, text: isolated.text },
+      }
+    : null;
+  if (sharedPassage || !shared) return fixture;
 
-  if (!canShareHistory(shared.source)) {
-    const history = isolated?.history ?? shared.history;
+  if (!historySupports(shared.source, "fixtures", hasLiveFixtures)) {
+    const history = fixture?.history ?? shared.history;
+    let text = fixture?.source.text ?? null;
     try {
-      if (!isolated) {
-        storage.setItem(
-          key,
-          serializeHistory(history, { fixtureRevision: fixtureRevision() }),
-        );
+      if (!fixture) {
+        const copy = serializeHistory(history, {
+          fixtureRevision: fixtureRevision(),
+        });
+        storage.setItem(key, copy);
+        text = copy;
       }
       if (storage.getItem(HISTORY_STORAGE_KEY) === shared.text)
         storage.removeItem(HISTORY_STORAGE_KEY);
     } catch {
       // Keep the older save in place if its copy could not be stored.
     }
-    return history;
+    return { history, source: { kind: "fixture", text } };
   }
   if (isolated) {
     const replaced = shared.replacedFixtureSave;
     if (replaced?.key !== key || replaced.revision !== isolated.fixtureRevision)
-      return isolated.history;
+      return fixture;
     // The shared write committed the replacement even if deleting the old
     // fixture save was interrupted.
     removeHistory(storage, key, isolated.text);
@@ -273,56 +454,198 @@ export function loadPersistedHistory(): History | null {
       // The preview can still load format 4 if rewriting it fails.
     }
   }
-  return shared.history;
+  return { history: shared.history, source: { kind: "shared" } };
 }
 
-/**
- * Best-effort write of the undo history to localStorage; never throws.
- * If the full history exceeds the storage quota, falls back to persisting just
- * the current plan so basic autosave still works.
- */
-export function savePersistedHistory(history: History): void {
-  const storage = getStorage();
-  if (!storage) return;
-  const preview = isPreviewEditor();
-  const isolatedKey = fixtureHistoryKey(preview);
-  const isolated = readHistoryEnvelope(storage, isolatedKey);
-  // After a preview branches off, keep its edits separate even if its fixture
-  // history later becomes compatible. The live editor may have since advanced.
-  const share = !(preview && isolated) && canShareHistory(history);
-  const key = share ? HISTORY_STORAGE_KEY : isolatedKey;
-  const previousReplacement =
-    share &&
-    !isolated &&
-    readHistoryEnvelope(storage, fixtureHistoryKey(!preview))
-      ? readHistoryEnvelope(storage, HISTORY_STORAGE_KEY)?.replacedFixtureSave
-      : undefined;
-  const metadata: HistoryMetadata = share
-    ? isolated
-      ? {
-          replacedFixtureSave: {
-            key: isolatedKey,
-            revision: isolated.fixtureRevision,
-          },
-        }
-      : {
-          replacedFixtureSave: previousReplacement,
-        }
-    : { fixtureRevision: fixtureRevision() };
-  const write = (h: History) =>
-    storage.setItem(key, serializeHistory(h, metadata));
+export function loadPersistedHistory(): History | null {
+  return loadPersistedDraft()?.history ?? null;
+}
+
+function savePassageDraft(
+  storage: Storage,
+  passageKey: string,
+  history: History,
+  active: { key: string; activePassageRecovery: boolean } | null,
+  recoveryFallbackKey?: string,
+): string | null {
   try {
-    write(history);
+    const key = active?.key ?? passageSlots(storage, passageKey).nextKey;
+    const recoveryMetadata = { activePassageRecovery: true } as const;
+    const destinations = [
+      {
+        key,
+        metadata: active?.activePassageRecovery ? recoveryMetadata : undefined,
+      },
+    ];
+    if (recoveryFallbackKey)
+      destinations.push({
+        key: recoveryFallbackKey,
+        metadata: recoveryMetadata,
+      });
+    return writeHistory(storage, history, ...destinations);
   } catch {
-    try {
-      // Quota exceeded: drop undo/redo stacks, keep the current plan.
-      write({ past: [], present: history.present, future: [] });
-    } catch {
-      // Storage genuinely unavailable — autosave is best-effort.
-      return;
+    return null;
+  }
+}
+
+/** Best-effort write of the undo history to localStorage. */
+export function savePersistedHistory(
+  history: History,
+  source?: DraftSource,
+): DraftSource | undefined {
+  const failedSource =
+    source && ({ ...source, autosaveError: "failed" } as const);
+  const storage = getStorage();
+  if (!storage) return failedSource;
+  const preview = isPreviewEditor();
+  const passageKey = passageHistoryKey(preview);
+  const isolatedKey = fixtureHistoryKey(preview);
+  const recoveryKey = preview
+    ? RECOVERED_PASSAGE_HISTORY_STORAGE_KEY
+    : passageKey;
+
+  // Older tabs can write either legacy slot after this tab has loaded.
+  let shared = readHistoryEnvelope(storage, HISTORY_STORAGE_KEY);
+  let isolated = readHistoryEnvelope(storage, isolatedKey);
+  const sharedPassage = shared && containsLegacyPassage(shared);
+  const isolatedPassage = isolated && containsLegacyPassage(isolated);
+  const pendingIsolated =
+    isolated &&
+    isolatedPassage &&
+    !recoverPassages(storage, isolatedKey, isolated.text, recoveryKey);
+  const pendingShared =
+    shared &&
+    sharedPassage &&
+    !recoverPassages(
+      storage,
+      HISTORY_STORAGE_KEY,
+      shared.text,
+      RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY,
+    );
+  if (sharedPassage && !pendingShared)
+    shared = readHistoryEnvelope(storage, HISTORY_STORAGE_KEY);
+  if (isolatedPassage && !pendingIsolated)
+    isolated = readHistoryEnvelope(storage, isolatedKey);
+
+  // Moving the shared draft this tab saw at startup preserves its identity.
+  const unchangedSharedText =
+    source?.kind === "passage" && source.startupSharedText !== source.text
+      ? source.startupSharedText
+      : undefined;
+  const { active, preferred, sharedText } = readPassageDrafts(
+    storage,
+    preview,
+    pendingIsolated ? isolated : null,
+    pendingShared ? shared : null,
+    unchangedSharedText,
+  );
+  const saveAsPassage =
+    source?.kind === "passage" || !supportsLegacyOpenings(history);
+  // A shared or fixture save would also be hidden when the user reloads.
+  if (
+    preferred &&
+    (source || saveAsPassage) &&
+    (source?.kind !== "passage" || source.text !== preferred.text)
+  )
+    return {
+      ...(source ?? { kind: "passage", text: null }),
+      autosaveError: "conflict",
+    };
+
+  if (saveAsPassage) {
+    const draft: PassageDraft =
+      source?.kind === "passage" ? source : { kind: "passage", text: null };
+    const failedDraft = { ...draft, autosaveError: "failed" } as const;
+    // A pending fixture can still be preferred while recovery is incomplete.
+    // Check the shared identity before letting that fixture become active.
+    if (
+      preview &&
+      !active &&
+      sharedText !== undefined &&
+      sharedText !== draft.text &&
+      sharedText !== unchangedSharedText
+    )
+      return { ...draft, autosaveError: "conflict" };
+    if (
+      (preview && pendingShared && draft.text === shared?.text) ||
+      (pendingIsolated && draft.text === isolated?.text)
+    )
+      return failedDraft;
+    // Keep a migration copy when legacy cleanup has yet to remove its source.
+    const reusable =
+      preferred &&
+      "key" in preferred &&
+      preferred.text !== isolated?.text &&
+      (!preview || preferred.text !== shared?.text)
+        ? preferred
+        : null;
+    const text = savePassageDraft(
+      storage,
+      passageKey,
+      history,
+      reusable === active ? active : null,
+      reusable !== active ? reusable?.key : undefined,
+    );
+    return text === null ? failedDraft : { kind: "passage", text };
+  }
+
+  // Use the fixture slot if a legacy passage still occupies the shared slot.
+  // Leave a different tab's fixture draft intact when falling back.
+  const share =
+    !pendingShared &&
+    !(preview && (source ? source.kind === "fixture" : isolated)) &&
+    historySupports(history, "fixtures", hasLiveFixtures);
+  if (
+    !share &&
+    (pendingIsolated ||
+      (pendingShared && isolated && source?.kind === "shared"))
+  )
+    return failedSource;
+  const replaced =
+    isolated &&
+    !pendingIsolated &&
+    (!source || (source.kind === "fixture" && source.text === isolated.text))
+      ? isolated
+      : null;
+  const metadata: HistoryMetadata = share
+    ? {
+        replacedFixtureSave: replaced
+          ? { key: isolatedKey, revision: replaced.fixtureRevision }
+          : shared?.replacedFixtureSave?.key === isolatedKey ||
+              (!isolated &&
+                readHistoryEnvelope(storage, fixtureHistoryKey(!preview)))
+            ? shared?.replacedFixtureSave
+            : undefined,
+      }
+    : { fixtureRevision: fixtureRevision() };
+  const text = writeHistory(storage, history, {
+    key: share ? HISTORY_STORAGE_KEY : isolatedKey,
+    metadata,
+  });
+  if (text === null) return failedSource;
+  if (!share) return { kind: "fixture", text };
+  if (replaced) removeHistory(storage, isolatedKey, replaced.text);
+  return { kind: "shared" };
+}
+
+function writeHistory(
+  storage: Storage,
+  history: History,
+  ...destinations: { key: string; metadata?: HistoryMetadata }[]
+): string | null {
+  // Try every safe destination with the full timeline before dropping history.
+  for (const candidate of [history, createHistory(history.present)]) {
+    for (const { key, metadata } of destinations) {
+      try {
+        const text = serializeHistory(candidate, metadata);
+        storage.setItem(key, text);
+        return text;
+      } catch {
+        // A smaller payload or another destination may fit.
+      }
     }
   }
-  if (share && isolated) removeHistory(storage, isolatedKey, isolated.text);
+  return null;
 }
 
 function removeHistory(storage: Storage, key: string, expected?: string) {
@@ -340,8 +663,31 @@ export function clearPersistedHistory(): void {
   if (!storage) return;
   const preview = isPreviewEditor();
   const key = fixtureHistoryKey(preview);
-  if (!preview || !readHistoryEnvelope(storage, key)) {
+  const passageKey = passageHistoryKey(preview);
+  if (
+    !preview ||
+    !(
+      readHistoryEnvelope(storage, key) ||
+      readHistoryEnvelope(storage, passageKey) ||
+      readHistoryEnvelope(storage, RECOVERED_PASSAGE_HISTORY_STORAGE_KEY) ||
+      readHistoryEnvelope(storage, RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY)
+    )
+  ) {
     removeHistory(storage, HISTORY_STORAGE_KEY);
   }
   removeHistory(storage, key);
+  clearPassageSlots(storage, passageKey);
+  if (preview) {
+    clearPassageSlots(storage, RECOVERED_PASSAGE_HISTORY_STORAGE_KEY);
+    clearPassageSlots(storage, RECOVERED_SHARED_PASSAGE_HISTORY_STORAGE_KEY);
+  }
+}
+
+function clearPassageSlots(storage: Storage, baseKey: string) {
+  try {
+    for (const { key, text } of passageSlots(storage, baseKey).slots.reverse())
+      removeHistory(storage, key, text);
+  } catch {
+    // Storage access is best-effort.
+  }
 }
