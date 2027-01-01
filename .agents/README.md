@@ -180,10 +180,12 @@ validated Markdown to the task, which retains the
 `--append-system-prompt-file`, and
 `--permission-mode`, plus optional `--model` and `--effort`. It loads no configured
 MCP servers. For Codex, the adapter passes the role shim, validated canonical
-contracts, and task directly to `codex exec` with apps, plugins, and configured MCP servers disabled.
+contracts, and task directly to `codex exec` with apps, plugins, and configured
+MCP servers disabled. Codex also receives explicit model and effort settings
+through `--model` and `--effort`.
 
 See [Provider setup and configuration](#provider-setup-and-configuration) for
-provider/model precedence.
+provider, model, and effort precedence.
 [Live CLI compatibility and permissions](#live-cli-compatibility-and-permissions)
 covers the existing permission limitations. Direct invocations inherit exported
 configuration; they do not source `.agents/.env`. The dispatcher already exports
@@ -226,38 +228,40 @@ or chooses a different account. A directory's existence does not prove that its
 account is authenticated: failed CLI diagnostics are classified after execution.
 Claude continues to use its existing CLI authentication configuration.
 
-Provider/model settings may be exported directly. The dispatcher already exports
-`.agents/.env` to its children; direct runner invocations do **not** source it.
-Provider and model resolve independently, from most specific to least specific:
+Runner settings may be exported directly. The dispatcher already exports
+`.agents/.env` to its children. Direct runner invocations use the calling shell's
+exported settings. Provider, model, and effort resolve independently, from most
+specific to least specific.
 
-| Scope | Provider | Model |
-|---|---|---|
-| Role + mode | `SPACORY_<ROLE>_<MODE>_PROVIDER` | `SPACORY_<ROLE>_<MODE>_MODEL` |
-| Role | `SPACORY_<ROLE>_PROVIDER` | `SPACORY_<ROLE>_MODEL` |
-| Global | `SPACORY_AGENT_PROVIDER` | `SPACORY_AGENT_MODEL` |
-| Legacy fallback | `SPACORY_AGENT_ENGINE`, then `claude` | `CLAUDE_MODEL` or `CODEX_MODEL`, then CLI default |
+| Scope | Provider | Model | Effort |
+|---|---|---|---|
+| Role + mode | `AGENT_<ROLE>_<MODE>_PROVIDER` | `AGENT_<ROLE>_<MODE>_MODEL` | `AGENT_<ROLE>_<MODE>_EFFORT` |
+| Role | `AGENT_<ROLE>_PROVIDER` | `AGENT_<ROLE>_MODEL` | `AGENT_<ROLE>_EFFORT` |
+| Global | `AGENT_PROVIDER` | `AGENT_MODEL` | `AGENT_EFFORT` |
+| Default | `claude` | Selected CLI default | Selected CLI default |
 
-Empty values fall through. Model names are provider-specific: when mixing
-providers, use role/mode models or provider-specific legacy defaults rather than
-sharing a global model name. There is no automatic provider fallback on failure.
-`CLAUDE_EFFORT` remains Claude-only and is passed unchanged.
+Empty values fall through. Codex CLI 0.180.0 supports the effort flag. When
+mixing providers, use role or mode overrides for model names and effort levels
+specific to the selected CLI or model. The same effort level can have different
+performance and cost across models.
 
 Roles/modes are `PRODUCT` (`CYCLE`, `ACCEPTANCE`, `CLARIFY`, `TRIAGE`), `ENGINEER`
 (`IMPLEMENT`, `RESOLVE`, `RECONCILE`, `CLARIFY`), and `REVIEWER` (`REVIEW`). Review
 remains `.agents/run-engineer.sh review N` and posts the same **Engineer review**
-comment. Reviewer settings are independent of Engineer settings; when absent,
-they fall through to global/legacy settings.
+comment. Reviewer settings fall through to global settings and defaults.
 
 For example (configuration only; these assignments launch nothing):
 
 ```bash
-export SPACORY_PRODUCT_PROVIDER=claude
-export SPACORY_ENGINEER_PROVIDER=codex
-export SPACORY_REVIEWER_PROVIDER=claude
-export SPACORY_PRODUCT_TRIAGE_MODEL=sonnet
-export SPACORY_REVIEWER_MODEL=sonnet
+export AGENT_PRODUCT_PROVIDER=claude
+export AGENT_ENGINEER_PROVIDER=codex
+export AGENT_REVIEWER_PROVIDER=claude
+export AGENT_PRODUCT_TRIAGE_MODEL=sonnet
+export AGENT_REVIEWER_MODEL=sonnet
+export AGENT_EFFORT=medium
+export AGENT_REVIEWER_REVIEW_EFFORT=high
 # Export CODEX_HOME separately in the calling environment before using Codex.
-# Set CODEX_MODEL or SPACORY_ENGINEER_MODEL to a model available to that account.
+# Set AGENT_ENGINEER_MODEL to a model available to that account to override its default.
 ```
 
 ### Codex permission profiles

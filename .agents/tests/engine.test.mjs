@@ -233,8 +233,8 @@ function launch(
 test("Claude keeps exact output and raw exit status with the MCP restriction", () => {
   const f = fixture();
   const r = launch(f, {
-    CLAUDE_MODEL: "sonnet",
-    CLAUDE_EFFORT: "medium",
+    AGENT_MODEL: "sonnet",
+    AGENT_EFFORT: "medium",
     MOCK_STDOUT: "answer\n\n",
     MOCK_STDERR: "warning\n",
   });
@@ -286,44 +286,57 @@ test("Claude forwards custom permission modes and leaves model/effort unset by d
   ]);
 });
 
-test("role/mode provider and model overrides resolve independently with legacy fallback", () => {
+test("provider, model, and effort resolve by mode, role, global settings, and defaults", () => {
   const f = fixture();
-  const r = launch(
-    f,
-    {
-      SPACORY_AGENT_ENGINE: "claude",
-      SPACORY_AGENT_PROVIDER: "codex",
-      SPACORY_PRODUCT_PROVIDER: "claude",
-      SPACORY_PRODUCT_TRIAGE_PROVIDER: "codex",
-      SPACORY_AGENT_MODEL: "global",
-      SPACORY_PRODUCT_MODEL: "role",
-      SPACORY_PRODUCT_TRIAGE_MODEL: "mode",
-      CLAUDE_MODEL: "legacy",
-      CODEX_MODEL: "codex-legacy",
-    },
-    "configure_agent product triage",
-  );
-  assert.equal(r.status, 0);
-  assert.deepEqual(r.result.slice(0, 4), [
-    "codex",
-    "mode",
-    "product",
-    "triage",
-  ]);
-  for (const [env, model] of [
-    [{ SPACORY_PRODUCT_MODEL: "role" }, "role"],
-    [{ SPACORY_AGENT_MODEL: "global" }, "global"],
-    [{ CLAUDE_MODEL: "legacy" }, "legacy"],
-    [{}, ""],
+  const global = {
+    AGENT_PROVIDER: "codex",
+    AGENT_MODEL: "global",
+    AGENT_EFFORT: "low",
+  };
+  const role = {
+    ...global,
+    AGENT_PRODUCT_PROVIDER: "claude",
+    AGENT_PRODUCT_MODEL: "role",
+    AGENT_PRODUCT_EFFORT: "medium",
+  };
+  const mode = {
+    ...role,
+    AGENT_PRODUCT_TRIAGE_PROVIDER: "codex",
+    AGENT_PRODUCT_TRIAGE_MODEL: "mode",
+    AGENT_PRODUCT_TRIAGE_EFFORT: "high",
+  };
+  for (const [env, provider, model, effort] of [
+    [mode, "codex", "mode", "high"],
+    [{ ...role, AGENT_PRODUCT_TRIAGE_EFFORT: "" }, "claude", "role", "medium"],
+    [global, "codex", "global", "low"],
+    [{}, "claude", "", undefined],
   ]) {
-    const next = launch(f, env, "configure_agent product cycle");
-    assert.equal(next.result[1], model);
+    const r = launch(f, env, "configure_agent product triage");
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.result.slice(0, 4), [
+      provider,
+      model,
+      "product",
+      "triage",
+    ]);
+    const { cli, args } = f.calls().at(-1);
+    assert.equal(cli, provider);
+    if (effort) {
+      assert.equal(args[args.indexOf("--effort") + 1], effort);
+    } else {
+      assert.ok(!args.includes("--effort"));
+    }
   }
+});
+
+test("reviewer settings are independent of engineer settings", () => {
+  const f = fixture();
   const reviewer = launch(
     f,
     {
-      SPACORY_ENGINEER_PROVIDER: "codex",
-      SPACORY_REVIEWER_MODEL: "review-model",
+      AGENT_ENGINEER_PROVIDER: "codex",
+      AGENT_ENGINEER_EFFORT: "high",
+      AGENT_REVIEWER_MODEL: "review-model",
     },
     "configure_agent reviewer review",
   );
@@ -333,6 +346,7 @@ test("role/mode provider and model overrides resolve independently with legacy f
     "reviewer",
     "review",
   ]);
+  assert.ok(!f.calls()[0].args.includes("--effort"));
 });
 
 for (const permission of ["acceptEdits", "bypassPermissions"]) {
@@ -341,10 +355,9 @@ for (const permission of ["acceptEdits", "bypassPermissions"]) {
     const r = launch(
       f,
       {
-        SPACORY_AGENT_ENGINE: "codex",
-        CODEX_MODEL: "selected-model",
-        CLAUDE_MODEL: "ignored",
-        CLAUDE_EFFORT: "ignored",
+        AGENT_PROVIDER: "codex",
+        AGENT_MODEL: "selected-model",
+        AGENT_EFFORT: "medium",
       },
       "configure_agent engineer implement",
       permission,
@@ -372,7 +385,7 @@ for (const permission of ["acceptEdits", "bypassPermissions"]) {
         "/engineer-agent implement 14\n\ntask with 'quotes'\nnext line",
       ),
     );
-    assert.deepEqual(call.args.slice(2, 13), [
+    assert.deepEqual(call.args.slice(2, 15), [
       "-C",
       root,
       "--skip-git-repo-check",
@@ -384,9 +397,11 @@ for (const permission of ["acceptEdits", "bypassPermissions"]) {
       "allow_login_shell=false",
       "-m",
       "selected-model",
+      "--effort",
+      "medium",
     ]);
     assert.deepEqual(
-      call.args.slice(13),
+      call.args.slice(15),
       permission === "acceptEdits"
         ? [
             "-c",
@@ -428,7 +443,8 @@ for (const [resumed, source, settings] of [
     const result = launch(
       f,
       {
-        SPACORY_AGENT_ENGINE: "codex",
+        AGENT_PROVIDER: "codex",
+        AGENT_REVIEWER_REVIEW_EFFORT: resumed ? "high" : "",
         SPACORY_AGENT_RESUME_ID: resumed ? session : "",
         ...settings,
       },
@@ -451,8 +467,10 @@ for (const [resumed, source, settings] of [
         "resume",
         session,
       ]);
+      assert.deepEqual(args.slice(-2), ["--effort", "high"]);
     } else {
       assert.deepEqual(args.slice(-4), permissions);
+      assert.ok(!args.includes("--effort"));
     }
     assert.ok(!args.includes("--sandbox"));
     assert.ok(!args.includes("sandbox_workspace_write.network_access=true"));
@@ -519,7 +537,7 @@ for (const [name, overrides, mode, message] of [
     const result = launch(
       f,
       {
-        SPACORY_AGENT_ENGINE: "codex",
+        AGENT_PROVIDER: "codex",
         MOCK_CODEX_CONFIG: '{"default_permissions":"runner"}',
         ...overrides,
       },
@@ -533,30 +551,26 @@ for (const [name, overrides, mode, message] of [
 }
 
 for (const [env, permission, message] of [
+  [{ AGENT_PROVIDER: "invalid" }, "acceptEdits", "unknown agent provider"],
   [
-    { SPACORY_AGENT_ENGINE: "invalid" },
-    "acceptEdits",
-    "unknown agent provider",
-  ],
-  [
-    { SPACORY_AGENT_ENGINE: "codex", CODEX_HOME: "" },
+    { AGENT_PROVIDER: "codex", CODEX_HOME: "" },
     "acceptEdits",
     "set CODEX_HOME explicitly",
   ],
   [
-    { SPACORY_AGENT_ENGINE: "codex", CODEX_HOME: "relative" },
+    { AGENT_PROVIDER: "codex", CODEX_HOME: "relative" },
     "acceptEdits",
     "absolute path",
   ],
   [
     {
-      SPACORY_AGENT_ENGINE: "codex",
+      AGENT_PROVIDER: "codex",
       CODEX_HOME: "/nonexistent-spacory-test-account",
     },
     "acceptEdits",
     "existing accessible directory",
   ],
-  [{ SPACORY_AGENT_ENGINE: "codex" }, "plan", "unsupported Codex permission"],
+  [{ AGENT_PROVIDER: "codex" }, "plan", "unsupported Codex permission"],
 ]) {
   test(`preflight rejects ${message} without launching CLI`, () => {
     const f = fixture();
@@ -603,7 +617,7 @@ for (const provider of ["claude", "codex"]) {
     test(`${provider}: ${status} retains process exit 23`, () => {
       const f = fixture();
       const r = launch(f, {
-        SPACORY_AGENT_ENGINE: provider,
+        AGENT_PROVIDER: provider,
         MOCK_EXIT: "23",
         MOCK_STDERR: stderr,
       });
@@ -688,7 +702,7 @@ for (const [runner, mode, extras] of modeContracts) {
           cwd: f.dir,
           env: {
             ...f.env,
-            SPACORY_AGENT_ENGINE: provider,
+            AGENT_PROVIDER: provider,
             MOCK_EXIT: String(mockExit),
           },
           encoding: "utf8",
@@ -843,7 +857,7 @@ for (const [runner, mode, provider, extras] of [
         env: {
           ...f.env,
           SPACORY_AGENT_ISOLATED: "",
-          SPACORY_AGENT_ENGINE: provider,
+          AGENT_PROVIDER: provider,
         },
         encoding: "utf8",
         timeout: 10000,
@@ -872,7 +886,7 @@ test("Codex disables configured MCP servers, including GitHub aliases", () => {
   const r = launch(
     f,
     {
-      SPACORY_AGENT_ENGINE: "codex",
+      AGENT_PROVIDER: "codex",
       SPACORY_GH_BIN: path.join(f.bin, "gh"),
       SPACORY_GH_LOGIN: "fixture-login",
       GH_HOST: "github.com",
@@ -929,7 +943,7 @@ for (const [label, policy] of [
     const r = launch(
       f,
       {
-        SPACORY_AGENT_ENGINE: "codex",
+        AGENT_PROVIDER: "codex",
         SPACORY_GH_BIN: path.join(f.bin, "gh"),
         SPACORY_GH_LOGIN: "fixture-login",
         GH_HOST: "github.com",
@@ -954,7 +968,7 @@ test("Codex stops before inference when MCP configuration cannot be listed", () 
   const r = launch(
     f,
     {
-      SPACORY_AGENT_ENGINE: "codex",
+      AGENT_PROVIDER: "codex",
       MOCK_MCP_CONFIG: "invalid JSON",
     },
     "configure_agent engineer implement",
@@ -974,7 +988,7 @@ test("runner preflight errors precede GitHub/worktree operations", () => {
     [path.join(root, ".agents/run-engineer.sh"), "review", "14"],
     {
       cwd: root,
-      env: { ...f.env, SPACORY_REVIEWER_PROVIDER: "codex", CODEX_HOME: "" },
+      env: { ...f.env, AGENT_REVIEWER_PROVIDER: "codex", CODEX_HOME: "" },
       encoding: "utf8",
       timeout: 10000,
     },
@@ -1133,10 +1147,10 @@ test("generated provider command rules match the command policy", () => {
   assert.equal(r.status, 0, r.stderr);
 });
 
-test("legacy engine selection can change between launches in the same shell", () => {
+test("provider selection can change between launches in the same shell", () => {
   const f = fixture();
   const r = f.run(
-    `launch_agent task "$2" acceptEdits\nSPACORY_AGENT_ENGINE=codex\nconfigure_agent engineer implement\nlaunch_agent task "$2" acceptEdits\n${save}`,
+    `launch_agent task "$2" acceptEdits\nAGENT_PROVIDER=codex\nconfigure_agent engineer implement\nlaunch_agent task "$2" acceptEdits\n${save}`,
     {},
     [f.shim],
   );
@@ -1276,7 +1290,7 @@ for (const provider of ["claude", "codex"]) {
       `configure_agent product clarify
 cd "$TMPDIR"
 launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
-      { SPACORY_AGENT_ENGINE: provider },
+      { AGENT_PROVIDER: provider },
       [f.shim],
     );
     assert.equal(r.status, 0, r.stderr);
@@ -1297,7 +1311,7 @@ launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
       const task = `${command}\n\nExtra instructions for this run.`;
       const r = f.run(
         'launch_agent "$2" "$3" acceptEdits',
-        { SPACORY_AGENT_ENGINE: provider },
+        { AGENT_PROVIDER: provider },
         [task, f.shim],
       );
       assert.equal(r.status, 0, r.stderr);
@@ -1359,7 +1373,7 @@ launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
       if (damage === "directory") mkdirSync(file);
       const r = launch(
         f,
-        { SPACORY_AGENT_ENGINE: provider },
+        { AGENT_PROVIDER: provider },
         `configure_agent ${role} ${mode}`,
         "acceptEdits",
         f.shim,
@@ -1377,7 +1391,7 @@ launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
     for (const task of ["/product-agent invalid 14", "/engineer-agent"]) {
       const r = f.run(
         `rc=0; launch_agent "$2" "$3" acceptEdits || rc=$?\n${save}\nexit "$rc"`,
-        { SPACORY_AGENT_ENGINE: provider },
+        { AGENT_PROVIDER: provider },
         [task, f.shim],
       );
       assert.equal(r.status, 1);
@@ -1391,7 +1405,7 @@ test("Codex refuses an ambiguous legacy prompt rather than guessing a contract",
   const f = fixture();
   const r = f.run(
     `rc=0; launch_agent 'unstructured task' "$2" acceptEdits || rc=$?\n${save}\nexit "$rc"`,
-    { SPACORY_AGENT_ENGINE: "codex" },
+    { AGENT_PROVIDER: "codex" },
     [f.shim],
   );
   assert.equal(r.status, 1);
@@ -1490,7 +1504,7 @@ async function cancellationFixture(provider, script) {
       : [path.join(root, ".agents/run-engineer.sh"), "implement", "14"],
     {
       cwd: root,
-      env: { ...f.env, SPACORY_AGENT_ENGINE: provider, MOCK_GATE: "1" },
+      env: { ...f.env, AGENT_PROVIDER: provider, MOCK_GATE: "1" },
       detached: true,
     },
   );
@@ -1689,8 +1703,8 @@ for (const provider of ["claude", "codex"]) {
     const result = launch(
       f,
       {
-        SPACORY_AGENT_ENGINE: provider,
-        SPACORY_AGENT_MODEL: "configured",
+        AGENT_PROVIDER: provider,
+        AGENT_MODEL: "configured",
         SPACORY_AGENT_USAGE_LOG: usage,
         SPACORY_AGENT_PR: "14",
         SPACORY_AGENT_RESUME_ID: session,

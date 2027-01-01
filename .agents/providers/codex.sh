@@ -83,6 +83,7 @@ _launch_codex() {
   args+=( "${cli_settings[@]}" "${shell_overrides[@]}" )
   [ -z "${SPACORY_AGENT_USAGE_LOG:-}" ] || args+=( --json )
   [ -z "${SPACORY_RESOLVED_MODEL:-}" ] || args+=( -m "$SPACORY_RESOLVED_MODEL" )
+  [ -z "${SPACORY_RESOLVED_EFFORT:-}" ] || args+=( --effort "$SPACORY_RESOLVED_EFFORT" )
   [ -n "$resume" ] || args+=( "${permissions[@]}" )
 
   CODEX_HOME="$CODEX_HOME" exec codex "${args[@]}"

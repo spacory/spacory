@@ -221,14 +221,14 @@ requires `--force` to replace unrelated files/symlinks. It unlinks symlinks
 rather than overwriting their targets, refuses directories, and preflights both
 prompt destinations before installation.
 
-**Explicit provider, model, and account selection.** Provider and model each
-resolve from role+mode to role to global settings. `SPACORY_AGENT_PROVIDER`
-precedes the legacy `SPACORY_AGENT_ENGINE`; absent overrides, Claude remains the
-default. Models fall back to the selected provider's `CLAUDE_MODEL` or
-`CODEX_MODEL`, then its CLI default. `CLAUDE_EFFORT` remains Claude-only; model
-names do not transfer across providers. Codex requires an explicitly supplied,
-absolute, accessible `CODEX_HOME` directory from the calling environment. Account
-paths and credentials stay outside repository configuration. The adapter never
+**Explicit provider, model, effort, and account selection.** Each `AGENT_*`
+runner setting resolves from role and mode to role to global. The defaults are
+Claude as the provider and the selected CLI's configured model and effort. The
+adapters translate the shared effort setting to each CLI's native option. Model
+names and supported effort levels depend on the provider and model. Codex
+requires an explicitly supplied, absolute, accessible `CODEX_HOME` directory
+from the calling environment. Account paths and credentials stay outside
+repository configuration. The adapter never
 selects a default account, authenticates, or falls back to another provider.
 
 **Streaming results and compatibility limits.** Separate FIFO/tee readers stream

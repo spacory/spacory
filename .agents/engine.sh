@@ -22,7 +22,7 @@ _spacory_setting() {
 configure_agent() {
   SPACORY_AGENT_ROLE="${1:-}"
   SPACORY_AGENT_MODE="${2:-}"
-  local role mode prefix legacy_model=CLAUDE_MODEL
+  local role mode prefix
   if [ -n "$SPACORY_AGENT_ROLE$SPACORY_AGENT_MODE" ] &&
      ! _spacory_contract_files "$SPACORY_AGENT_ROLE" "$SPACORY_AGENT_MODE" >/dev/null; then
     _spacory_reset_result
@@ -31,14 +31,13 @@ configure_agent() {
   fi
   role="$(printf '%s' "$SPACORY_AGENT_ROLE" | tr '[:lower:]' '[:upper:]')"
   mode="$(printf '%s' "$SPACORY_AGENT_MODE" | tr '[:lower:]' '[:upper:]')"
-  prefix="SPACORY_${role}"
-  SPACORY_RESOLVED_PROVIDER="$(_spacory_setting "${prefix}_${mode}_PROVIDER" "${prefix}_PROVIDER" SPACORY_AGENT_PROVIDER SPACORY_AGENT_ENGINE)"
-  SPACORY_RESOLVED_PROVIDER="${SPACORY_RESOLVED_PROVIDER:-claude}"
-  [ "$SPACORY_RESOLVED_PROVIDER" != codex ] || legacy_model=CODEX_MODEL
-  SPACORY_RESOLVED_MODEL="$(_spacory_setting "${prefix}_${mode}_MODEL" "${prefix}_MODEL" SPACORY_AGENT_MODEL "$legacy_model")"
+  prefix="AGENT_${role}"
+  SPACORY_RESOLVED_PROVIDER="$(_spacory_setting "${prefix}_${mode}_PROVIDER" "${prefix}_PROVIDER" AGENT_PROVIDER)"
+  SPACORY_RESOLVED_MODEL="$(_spacory_setting "${prefix}_${mode}_MODEL" "${prefix}_MODEL" AGENT_MODEL)"
+  SPACORY_RESOLVED_EFFORT="$(_spacory_setting "${prefix}_${mode}_EFFORT" "${prefix}_EFFORT" AGENT_EFFORT)"
 }
 
-spacory_engine() { printf '%s' "${SPACORY_RESOLVED_PROVIDER:-${SPACORY_AGENT_PROVIDER:-${SPACORY_AGENT_ENGINE:-claude}}}"; }
+spacory_engine() { printf '%s' "${SPACORY_RESOLVED_PROVIDER:-${AGENT_PROVIDER:-claude}}"; }
 
 _spacory_reset_result() {
   SPACORY_AGENT_RESULT_PROVIDER="$(spacory_engine)"
