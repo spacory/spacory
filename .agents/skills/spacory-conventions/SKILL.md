@@ -58,6 +58,19 @@ perspective, and distinguish verified results from limitations.
   `style/noNonNullAssertion` is disabled (idiomatic for the SVG canvas refs).
 - Match the existing code style and architecture; read neighbouring code first.
 
+## Pre-production scope
+
+Spacory is pre-production. Apply this rule in implementation and review until
+the maintainers remove it from this contract.
+
+- **Add or request backward compatibility only when the task calls for it.**
+  Skip migration and support for earlier builds or stored formats otherwise.
+  Preserve the behavior promised by the current contract.
+- **Keep performance work tied to today's requirements.** Choose the simplest
+  implementation that meets the task. Add or request an optimization only to
+  meet an explicit requirement or fix a demonstrated problem in a supported
+  workflow. Leave speculative optimizations out of review findings.
+
 ## Keep fixes narrow
 
 - **Trace the failure through the existing code.** Work from a concrete failing
