@@ -1,10 +1,5 @@
 // @vitest-environment jsdom
-import { createHistory } from "@app/history";
-import {
-  HISTORY_STORAGE_KEY,
-  loadPersistedHistory,
-  PREVIEW_FIXTURE_HISTORY_STORAGE_KEY,
-} from "@app/persistence";
+import { loadPersistedHistory } from "@app/persistence";
 import { createInitialPlan } from "@app/schema";
 import { useApp } from "@app/store";
 import { DEFAULT_VIEW } from "@app/viewport";
@@ -22,34 +17,6 @@ import App from "./App";
 import { mockPopover } from "./test/mockPopover";
 
 mockPopover();
-
-const legacyDraft = (wallX: number, name: string) => {
-  const plan = createInitialPlan();
-  return JSON.stringify({
-    format: 3,
-    ...createHistory({
-      ...plan,
-      meta: { ...plan.meta, name },
-      walls: [
-        {
-          id: "w1",
-          a: { x: 0, y: 0 },
-          b: { x: wallX, y: 0 },
-          thickness: 10,
-        },
-      ],
-      items: [
-        {
-          id: "passage",
-          type: "passage",
-          thickness: 18,
-          wallAttach: { wallId: "w1", offset: 10, length: 60 },
-          props: {},
-        },
-      ],
-    }),
-  });
-};
 
 function mockStorageQuota(getQuota: () => number) {
   const setItem = Storage.prototype.setItem;
@@ -112,223 +79,87 @@ describe("App shell", () => {
     expect(logo.tabIndex).toBe(-1);
   });
 
-  it("offers JSON export after an autosave failure and clears the notice after saving", () => {
+  const wallWithWindow = () => ({
+    ...createInitialPlan(),
+    walls: [
+      {
+        id: "host",
+        a: { x: 0, y: 100 },
+        b: { x: 400, y: 100 },
+        thickness: 10,
+      },
+    ],
+    items: [
+      {
+        id: "window",
+        type: "window" as const,
+        thickness: 18,
+        props: {},
+        wallAttach: { wallId: "host", offset: 140, length: 60 },
+      },
+    ],
+  });
+  const windowDrawing = () =>
+    document.querySelector('[data-layer="items"] > g');
+
+  it("restores the canvas and Undo when removing a window cannot be saved, then lets the user retry", () => {
+    const plan = wallWithWindow();
+    useApp.getState().loadPlan(plan);
+    useApp.getState().selectItem("window");
     render(<App />);
-    const write = vi
-      .spyOn(Storage.prototype, "setItem")
-      .mockImplementation(() => {
-        throw new DOMException("Storage is full", "QuotaExceededError");
-      });
+    const saved = loadPersistedHistory();
+    const write = mockStorageQuota(() => 0);
     try {
-      act(() => useApp.getState().setMeasurementSystem("imperial"));
-      expect(useApp.getState().plan.meta.measurementSystem).toBe("imperial");
-      expect(loadPersistedHistory()?.present.meta.measurementSystem).toBe(
-        "metric",
-      );
+      fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+      expect(windowDrawing()).toBeTruthy();
+      expect(useApp.getState().plan).toBe(plan);
+      expect(loadPersistedHistory()).toEqual(saved);
       expect(screen.getByRole("alert").textContent).toMatch(
-        /Autosave failed.*Export → JSON/,
+        /Autosave failed.*plan stayed unchanged/,
       );
-      fireEvent.click(screen.getByRole("button", { name: "Export" }));
-      expect(screen.getByRole("menuitem", { name: "JSON" })).toBeTruthy();
     } finally {
       write.mockRestore();
     }
 
-    act(() => useApp.getState().undo());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(useApp.getState().plan).toBe(plan);
+    expect(loadPersistedHistory()).toEqual(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(windowDrawing()).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-    act(() => useApp.getState().redo());
-    expect(loadPersistedHistory()?.present.meta.measurementSystem).toBe(
-      "imperial",
-    );
+    expect(loadPersistedHistory()?.present.items).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(windowDrawing()).toBeTruthy();
   });
 
   it.each([
-    "quota is lifted",
-    "quota stays fixed",
-    "a newer shared draft arrives",
-  ] as const)("autosaves a recovered preview safely when %s", async (scenario) => {
-    const url = window.location.href;
-    window.history.replaceState(null, "", "/spacory/preview/pr-201/");
-    localStorage.clear();
-    const fixture = legacyDraft(420, "Fixture preview");
-    // The cap allows a temporary copy of the fixture, while the shared copy
-    // needs more space than is available.
-    const shared = legacyDraft(900, `Shared preview ${"x".repeat(4096)}`);
-    const recoveredKey = "spacory.history.passages.recovered";
-    const stale = scenario === "a newer shared draft arrives";
-    localStorage.setItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY, fixture);
-    if (!stale) localStorage.setItem(HISTORY_STORAGE_KEY, shared);
+    "on focus",
+    "before a stale edit can save",
+  ])("applies a window removal from a second tab %s", async (trigger) => {
+    const plan = wallWithWindow();
+    useApp.getState().loadPlan(plan);
+    render(<App />);
+    expect(windowDrawing()).toBeTruthy();
+    fireEvent(window, new Event("focus"));
+    expect(useApp.getState().plan).toBe(plan);
 
-    let quota = shared.length + 2 * fixture.length + 256;
-    const write = mockStorageQuota(() => quota);
-    try {
-      vi.resetModules();
-      const { default: Preview } = await import("./App");
-      const { useApp: preview } = await import("@app/store");
-      render(<Preview />);
-
-      expect(preview.getState().plan.walls[0].b.x).toBe(420);
-      expect(
-        localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY),
-      ).toBeNull();
-      expect(localStorage.getItem(recoveredKey)).toBe(fixture);
-      expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(
-        stale ? null : shared,
-      );
-      if (stale) localStorage.setItem(HISTORY_STORAGE_KEY, shared);
-      if (scenario === "quota is lifted") quota = Infinity;
-
-      const editor = preview.getState();
-      act(() => {
-        editor.beginLiveDrag();
-        editor.moveWallEndpointLive(
-          { wallId: "w1", end: "b" },
-          { x: 480, y: 0 },
-        );
-        editor.commitPlan();
-      });
-      expect(preview.getState().plan.walls[0].b.x).toBe(480);
-      if (stale) {
-        expect
-          .soft(screen.queryByRole("alert")?.textContent ?? "")
-          .toMatch(/Another tab saved a newer draft.*Export → JSON/);
-        expect.soft(localStorage.getItem(recoveredKey)).toBe(fixture);
-        expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
-        quota = Infinity;
-      } else {
-        expect.soft(preview.getState().autosaveError).toBeNull();
-        expect.soft(screen.queryByRole("alert")).toBeNull();
-      }
-
-      vi.resetModules();
-      const { useApp: reloaded } = await import("@app/store");
-      expect
-        .soft(reloaded.getState().plan.walls[0].b.x)
-        .toBe(stale ? 900 : 480);
-      if (scenario === "quota stays fixed") {
-        expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
-      } else {
-        expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBeNull();
-        expect(localStorage.getItem(`${recoveredKey}.shared`)).toBe(shared);
-      }
-    } finally {
-      write.mockRestore();
-      window.history.replaceState(null, "", url);
+    vi.resetModules();
+    const { useApp: secondTab } = await import("@app/store");
+    expect(secondTab.getState().plan.items).toEqual(plan.items);
+    expect(secondTab.getState().removeOpening("window").ok).toBe(true);
+    expect(windowDrawing()).toBeTruthy();
+    if (trigger === "on focus") {
+      fireEvent(window, new Event("focus"));
+    } else {
+      act(() => useApp.getState().setMeasurementSystem("imperial"));
     }
-  });
 
-  it.each([
-    "reload directly",
-    "retry with a replaced shared draft",
-    "retry with the original shared draft",
-    "recover the shared copy first and reload directly",
-    "recover the shared copy first and retry before reloading",
-    "recover the original shared copy first and retry before reloading",
-  ] as const)("recovers both quota-blocked preview drafts when we %s", async (scenario) => {
-    const url = window.location.href;
-    window.history.replaceState(null, "", "/spacory/preview/pr-201/");
-    localStorage.clear();
-    const staged = scenario.includes("copy first");
-    const fixture = legacyDraft(
-      420,
-      staged ? `Fixture preview ${"x".repeat(4096)}` : "Fixture preview",
-    );
-    const shared = legacyDraft(900, "Shared preview");
-    const replacement = legacyDraft(950, "Newer preview");
-    const replaced = !scenario.includes("original shared");
-    const recoveredKey = "spacory.history.passages.recovered";
-    localStorage.setItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY, fixture);
-    localStorage.setItem(HISTORY_STORAGE_KEY, shared);
-
-    let quota = fixture.length + Math.max(shared.length, replacement.length);
-    const write = mockStorageQuota(() => quota);
-    const conflict = /Another tab saved a newer draft.*Export → JSON/;
-    try {
-      vi.resetModules();
-      const { default: Preview } = await import("./App");
-      const { useApp: preview } = await import("@app/store");
-      render(<Preview />);
-
-      expect(preview.getState().plan.walls[0].b.x).toBe(420);
-      expect(localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY)).toBe(
-        fixture,
-      );
-      expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(shared);
-      expect(localStorage.getItem(recoveredKey)).toBeNull();
-      if (replaced) localStorage.setItem(HISTORY_STORAGE_KEY, replacement);
-
-      const editor = preview.getState();
-      act(() => {
-        editor.beginLiveDrag();
-        editor.moveWallEndpointLive(
-          { wallId: "w1", end: "b" },
-          { x: 480, y: 0 },
-        );
-        editor.commitPlan();
-      });
-      expect(preview.getState().plan.walls[0].b.x).toBe(480);
-      expect
-        .soft(screen.getByRole("alert").textContent)
-        .toMatch(replaced ? conflict : /Autosave failed/);
-
-      if (staged) {
-        const sharedCopy = replaced ? replacement : shared;
-        quota = fixture.length + 2 * sharedCopy.length;
-        expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(420);
-        expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBeNull();
-        expect(localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY)).toBe(
-          fixture,
-        );
-        expect(localStorage.getItem(`${recoveredKey}.shared`)).toBe(sharedCopy);
-        if (replaced && !scenario.endsWith("reload directly")) {
-          act(() => editor.setMeasurementSystem("imperial"));
-          expect(preview.getState().plan.walls[0].b.x).toBe(480);
-          expect(screen.getByRole("alert").textContent).toMatch(conflict);
-        }
-      }
-
-      quota = Infinity;
-      if (!scenario.endsWith("reload directly")) {
-        act(() =>
-          editor.setMeasurementSystem(
-            staged && replaced ? "metric" : "imperial",
-          ),
-        );
-        expect(preview.getState().plan.walls[0].b.x).toBe(480);
-        if (replaced) {
-          expect
-            .soft(screen.queryByRole("alert")?.textContent ?? "")
-            .toMatch(conflict);
-        } else {
-          expect(screen.queryByRole("alert")).toBeNull();
-        }
-      }
-
-      vi.resetModules();
-      const { useApp: reloaded } = await import("@app/store");
-      expect
-        .soft(reloaded.getState().plan.walls[0].b.x)
-        .toBe(replaced ? 950 : 480);
-      if (replaced) {
-        expect(preview.getState().plan.walls[0].b.x).toBe(480);
-        expect
-          .soft(screen.queryByRole("alert")?.textContent ?? "")
-          .toMatch(conflict);
-      }
-      expect(
-        localStorage.getItem(PREVIEW_FIXTURE_HISTORY_STORAGE_KEY),
-      ).toBeNull();
-      expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBeNull();
-      const recovered = [
-        localStorage.getItem(recoveredKey),
-        localStorage.getItem(`${recoveredKey}.shared`),
-      ];
-      expect(recovered).toContain(fixture);
-      expect(recovered).toContain(replaced ? replacement : shared);
-    } finally {
-      write.mockRestore();
-      window.history.replaceState(null, "", url);
-    }
+    expect(windowDrawing()).toBeNull();
+    expect(useApp.getState().plan.walls).toEqual(plan.walls);
+    expect(useApp.getState().plan.meta.measurementSystem).toBe("metric");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(windowDrawing()).toBeTruthy();
   });
 
   it("shows the zoom percentage and only displays the current drawing hint", () => {

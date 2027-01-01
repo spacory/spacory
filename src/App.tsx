@@ -1,4 +1,4 @@
-import { useApp } from "@app/store";
+import { AUTOSAVE_FAILURE, refreshPersistedDraft, useApp } from "@app/store";
 import { CanvasControls } from "@features/canvas/CanvasControls";
 import { FloorPlan } from "@features/canvas/FloorPlan";
 import { DrawingTools } from "@features/toolbar/DrawingTools";
@@ -13,6 +13,10 @@ export default function App() {
   const projectRevision = useApp((s) => s.projectRevision);
   const autosaveError = useApp((s) => s.autosaveError);
   useEffect(() => registerPlanTools(projectRevision), [projectRevision]);
+  useEffect(() => {
+    window.addEventListener("focus", refreshPersistedDraft);
+    return () => window.removeEventListener("focus", refreshPersistedDraft);
+  }, []);
 
   return (
     <div className={styles.app}>
@@ -24,11 +28,7 @@ export default function App() {
       {autosaveError && (
         <ErrorNotice
           className={styles.autosaveNotice}
-          message={
-            autosaveError === "conflict"
-              ? "Another tab saved a newer draft. Autosave is paused here. Use Export → JSON to keep your edits before reloading."
-              : "Autosave failed. Use Export → JSON to keep your edits before reloading."
-          }
+          message={AUTOSAVE_FAILURE}
         />
       )}
     </div>

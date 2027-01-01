@@ -5,6 +5,16 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 
 ---
 
+## Start autosave with one record per draft
+
+The pre-production editor starts with fresh, versioned storage keys for live
+and preview drafts. This removes the need to migrate earlier browser saves
+or coordinate storage with older builds. JSON remains the way to carry plans
+between versions or builds. Each write updates the active record in place,
+with recent Undo taking priority over Redo when quota is tight. Each quota
+retry checks for a newer draft, using the last successful write in the same
+save as its baseline once a trimmed record fits.
+
 ## Render open passages from the host wall thickness
 
 A passage is a wall attachment. The canvas and image exports mask only the
@@ -19,25 +29,6 @@ Room detection continues to use the wall centerline. Doors and windows paint
 above passages and take priority where their geometry overlaps. Hit tolerance
 applies after checking the actual opening shapes, so exposed passage spans
 remain selectable.
-
-A passage anywhere in the undo timeline moves autosaves to keys reserved for
-passage-capable editors. Preview and live drafts use separate keys. Each tab
-keeps the storage destination of its loaded draft, including after an edit
-clears the last passage from Redo. Before replacing a legacy shared or fixture
-save, copy any passage history to protected storage. Store shared recoveries
-under their own keys so previews can prefer them over fixture recoveries once
-both copies fit, regardless of which copy fit first. An active passage draft
-still takes priority. Saving edits to a recovered preview
-makes it the active draft. Try saving the full history in a
-separate active slot, then in the recovered slot, before falling back to the
-current plan. If all safe writes fail, keep the edits in memory and offer JSON
-export. A failed recovery only blocks writes that depend on the missing copy.
-When another tab saves a newer passage draft, pause autosave and offer JSON
-export even if the stale tab opened a shared or fixture draft. Before making a
-recovered preview active, check whether a legacy shared passage draft appeared
-or changed since the tab opened. If an unchanged shared draft moves into a
-recovery slot after quota is lifted, keep it available without treating the
-preview as stale.
 
 ## Clear wall and opening drafts on tool changes
 

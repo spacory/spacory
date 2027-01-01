@@ -166,6 +166,7 @@ type EditResult<T extends object = Record<never, never>> =
   | { ok: false; error: string };
 
 type OpeningEditError = { message: string; openingId?: string };
+type HistoryAction = "undo" | "redo";
 
 type FixtureResizePreview = ReturnType<typeof previewFixtureResize>;
 
@@ -180,7 +181,7 @@ interface AppState {
   plan: Plan;
   /** Changes only when a project is loaded and replaces the undo timeline. */
   projectRevision: number;
-  autosaveError: "conflict" | "failed" | null;
+  autosaveError: "failed" | null;
   tool: Tool;
   view: ViewState;
   /** Canvas size in CSS pixels, mirrored from the SVG element (FloorPlan). */
@@ -318,6 +319,9 @@ interface AppState {
   setWallLengthEdit: (edit: WallLengthEdit | null) => void;
   setSelectedWallLength: (length: number, anchor?: WallResizeAnchor) => void;
   openingEditError: OpeningEditError | null;
+  pendingOpeningHistoryActions: HistoryAction[] | null;
+  startOpeningSave: () => void;
+  finishOpeningSave: (placed: boolean) => void;
   setOpeningEditError: (error: OpeningEditError | null) => void;
   setSelectedOpeningWidth: (width: number) => void;
   toggleSelectedDoorHingeEdge: () => void;
@@ -421,17 +425,43 @@ export function selectOpeningForProperties(state: AppState): Item | undefined {
 
 // Diff-based undo history (see history.ts). Rehydrate the autosaved history on
 // startup; else start fresh. Reassigned wholesale on each mutation.
-let { history, source } = loadPersistedDraft() ?? {
-  history: createHistory(createInitialPlan()),
-  source: { kind: "shared" },
-};
+const initialDraft = loadPersistedDraft();
+let history = initialDraft?.history ?? createHistory(createInitialPlan());
+let savedText = initialDraft?.text ?? null;
 
-/** Autosave the whole undo/redo history after every history mutation. */
-function persist() {
-  source = savePersistedHistory(history, source) ?? source;
-  const autosaveError = source.autosaveError ?? null;
-  if (useApp.getState().autosaveError !== autosaveError)
-    useApp.setState({ autosaveError });
+export const AUTOSAVE_FAILURE =
+  "Autosave failed. Your edit was not saved and the plan stayed unchanged.";
+export const AUTOSAVE_RETRY = "A newer draft was loaded. Try the edit again.";
+
+function saveError(): EditResult & { ok: false } {
+  return {
+    ok: false,
+    error: useApp.getState().autosaveError ? AUTOSAVE_FAILURE : AUTOSAVE_RETRY,
+  };
+}
+
+function persist(next: typeof history): boolean {
+  const result = savePersistedHistory(next, savedText);
+  if (result.status === "stale") {
+    adoptDraft(result.draft);
+    return false;
+  }
+  if (result.status === "failed") {
+    useApp.setState({ autosaveError: "failed" });
+    return false;
+  }
+  ({ history, text: savedText } = result.draft);
+  return true;
+}
+
+function adoptDraft(draft: NonNullable<ReturnType<typeof loadPersistedDraft>>) {
+  ({ history, text: savedText } = draft);
+  useApp.setState(replacePlanState(useApp.getState()));
+}
+
+export function refreshPersistedDraft() {
+  const draft = loadPersistedDraft(savedText);
+  if (draft) adoptDraft(draft);
 }
 
 function mountedObjects(plan: Plan): WallMountedObject[] {
@@ -543,6 +573,28 @@ export function previewWallResize(
  * walls the user can't see selected. Committing through a separate step let
  * three actions forget in turn; with one function a new action can't.
  */
+type CommittedPlan = Pick<
+  AppState,
+  | "plan"
+  | "selectedConnectionPoint"
+  | "selectedConnectionPointEndpoints"
+  | "selectedWalls"
+  | "selectedItems"
+  | "selectedFixtures"
+  | "selectedOutlines"
+  | "selectedStairs"
+  | "selectedCabinets"
+>;
+
+function applyCommit(
+  committed: CommittedPlan | undefined,
+  extra?: Partial<AppState>,
+): boolean {
+  if (!committed) return false;
+  useApp.setState({ ...committed, ...extra, autosaveError: null });
+  return true;
+}
+
 function commit(
   next: Plan,
   selection: Pick<
@@ -561,26 +613,14 @@ function commit(
     fixedPoints?: Point[];
     prepared?: ReturnType<typeof prepareWallCommit>;
   } = {},
-): Pick<
-  AppState,
-  | "plan"
-  | "selectedConnectionPoint"
-  | "selectedConnectionPointEndpoints"
-  | "selectedWalls"
-  | "selectedItems"
-  | "selectedFixtures"
-  | "selectedOutlines"
-  | "selectedStairs"
-  | "selectedCabinets"
-> {
+): CommittedPlan | undefined {
   // Metadata edits leave walls and openings alone. Skip normalization so
   // these edits can also preserve the selection during a live drag.
   if (
     next.walls === history.present.walls &&
     next.items === history.present.items
   ) {
-    history = commitHistory(history, next);
-    persist();
+    if (!persist(commitHistory(history, next))) return;
     return {
       plan: history.present,
       selectedConnectionPoint: selection.selectedConnectionPoint,
@@ -605,8 +645,7 @@ function commit(
   }
   const { plan: reconciled, welds } =
     options.prepared ?? prepareWallCommit(next, options.fixedPoints);
-  history = commitHistory(history, reconciled);
-  persist();
+  if (!persist(commitHistory(history, reconciled))) return;
   const present = history.present;
   const moved = heldPoint ? resolveWeldedPoint(welds, heldPoint) : null;
   const endpoints = moved ? findConnectedEndpoints(present.walls, moved) : [];
@@ -1394,6 +1433,70 @@ function translatePlanSelection(
   };
 }
 
+function replacePlanState(state: AppState): Partial<AppState> {
+  return {
+    ...emptySelection(),
+    plan: history.present,
+    autosaveError: null,
+    fixtureResizePreview: null,
+    wallLengthEdit: null,
+    openingEditError: null,
+    projectRevision: state.projectRevision + 1,
+    outlineDraft: [],
+    stairDraw: null,
+    currentWallThickness: drawingThickness(
+      history.present.meta.measurementSystem,
+      state.wallThicknessPreset,
+      state.currentWallThickness,
+    ),
+    marquee: null,
+    liveDragItems: null,
+    liveDragConnectionPoint: null,
+  };
+}
+
+function stepHistory(action: HistoryAction) {
+  const { pendingOpeningHistoryActions } = useApp.getState();
+  if (pendingOpeningHistoryActions) {
+    // Apply history actions after the placement they followed has been saved.
+    useApp.setState({
+      pendingOpeningHistoryActions: [...pendingOpeningHistoryActions, action],
+    });
+    return;
+  }
+  const next = action === "undo" ? undoHistory(history) : redoHistory(history);
+  if (next === history || !persist(next)) return;
+  const state = useApp.getState();
+  const { present } = history;
+  useApp.setState({
+    plan: present,
+    autosaveError: null,
+    selectedOutlines: prunedIds(
+      state.selectedOutlines,
+      present.outdoorOutlines ?? [],
+    ),
+    selectedCabinets: prunedIds(state.selectedCabinets, present.cabinets ?? []),
+    selectedStairs: prunedIds(state.selectedStairs, present.stairs ?? []),
+    outlineDraft: [],
+    stairDraw: state.stairDraw && {
+      ...state.stairDraw,
+      confirmation: undefined,
+    },
+    currentWallThickness: drawingThickness(
+      present.meta.measurementSystem,
+      state.wallThicknessPreset,
+      state.currentWallThickness,
+    ),
+    selectedConnectionPoint: null,
+    selectedLabels: new Set(),
+    selectedFixtures: prunedIds(state.selectedFixtures, present.fixtures ?? []),
+    labelEditor: null,
+    selectedConnectionPointEndpoints: [],
+    liveDragItems: null,
+    liveDragConnectionPoint: null,
+  });
+}
+
 export const useApp = create<AppState>((set, get) => ({
   plan: history.present,
   projectRevision: 0,
@@ -1477,8 +1580,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     const next = source ? stair : { ...stair, id: newPlanId(plan, "stair") };
     const end = source ? draw.connection!.end : "b";
-    set({
-      ...commitStair(next, state, source),
+    applyCommit(commitStair(next, state, source), {
       stairDraw: finish
         ? null
         : {
@@ -1507,7 +1609,7 @@ export const useApp = create<AppState>((set, get) => ({
           "This extension changes the incoming flight. Choose another target or set allowAdjustIncoming to true.",
       };
     const next = source ? stair : { ...stair, id: newPlanId(plan, "stair") };
-    set(commitStair(next, state, source));
+    if (!applyCommit(commitStair(next, state, source))) return saveError();
     return { ok: true, id: next.id };
   },
   selectStairRun: (selectedStairRun) => set({ selectedStairRun }),
@@ -1549,10 +1651,15 @@ export const useApp = create<AppState>((set, get) => ({
         error: "Use distinct cabinet endpoints and a positive depth.",
       };
     const run = { ...footprint, id: newPlanId(state.plan, "cabinet") };
-    set({
-      ...commitCabinets([...(state.plan.cabinets ?? []), run], state),
-      ...(select ? { selectedCabinets: new Set([run.id]) } : {}),
-    });
+    if (
+      !applyCommit(
+        commitCabinets([...(state.plan.cabinets ?? []), run], state),
+        {
+          ...(select ? { selectedCabinets: new Set([run.id]) } : {}),
+        },
+      )
+    )
+      return saveError();
     return { ok: true, id: run.id };
   },
   transformCabinet: (original, run) => {
@@ -1572,7 +1679,7 @@ export const useApp = create<AppState>((set, get) => ({
       sameOutlinePoint(run.b, original.b)
     )
       return;
-    set(
+    applyCommit(
       commitCabinets(
         cabinets.map((entry) =>
           entry === original ? { ...run, id: original.id } : entry,
@@ -1599,12 +1706,15 @@ export const useApp = create<AppState>((set, get) => ({
       };
     const next = resizeCabinet(run, edit);
     if (next !== run) {
-      set(
-        commitCabinets(
-          cabinets.map((entry) => (entry === run ? next : entry)),
-          state,
-        ),
-      );
+      if (
+        !applyCommit(
+          commitCabinets(
+            cabinets.map((entry) => (entry === run ? next : entry)),
+            state,
+          ),
+        )
+      )
+        return saveError();
     } else if (
       (edit.length !== undefined && edit.length !== getWallLength(run)) ||
       (edit.depth !== undefined && edit.depth !== run.depth) ||
@@ -1634,7 +1744,11 @@ export const useApp = create<AppState>((set, get) => ({
       };
     const result = previewStairEdit(stair, edit);
     if ("error" in result) return { ok: false, error: result.error };
-    if (result.stair !== stair) set(commitStair(result.stair, state, stair));
+    if (
+      result.stair !== stair &&
+      !applyCommit(commitStair(result.stair, state, stair))
+    )
+      return saveError();
     return { ok: true };
   },
   addOutlinePoint: (point) => {
@@ -1672,19 +1786,22 @@ export const useApp = create<AppState>((set, get) => ({
       };
     const plan = history.present;
     const id = newPlanId(plan, "outline");
-    set(
-      commit(
-        {
-          ...plan,
-          outdoorOutlines: [
-            ...(plan.outdoorOutlines ?? []),
-            { id, points, closed },
-          ],
-          meta: { ...plan.meta, updatedAt: new Date().toISOString() },
-        },
-        state,
-      ),
-    );
+    if (
+      !applyCommit(
+        commit(
+          {
+            ...plan,
+            outdoorOutlines: [
+              ...(plan.outdoorOutlines ?? []),
+              { id, points, closed },
+            ],
+            meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+          },
+          state,
+        ),
+      )
+    )
+      return saveError();
     return { ok: true, id };
   },
   selectOutline: (id, additive) =>
@@ -1728,18 +1845,21 @@ export const useApp = create<AppState>((set, get) => ({
       )
     )
       return { ok: true };
-    set(
-      commit(
-        {
-          ...plan,
-          outdoorOutlines: plan.outdoorOutlines.map((candidate) =>
-            candidate === outline ? { ...outline, points } : candidate,
-          ),
-          meta: { ...plan.meta, updatedAt: new Date().toISOString() },
-        },
-        state,
-      ),
-    );
+    if (
+      !applyCommit(
+        commit(
+          {
+            ...plan,
+            outdoorOutlines: plan.outdoorOutlines.map((candidate) =>
+              candidate === outline ? { ...outline, points } : candidate,
+            ),
+            meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+          },
+          state,
+        ),
+      )
+    )
+      return saveError();
     return { ok: true };
   },
   setMeasurementSystem: (measurementSystem) => {
@@ -1756,11 +1876,13 @@ export const useApp = create<AppState>((set, get) => ({
       },
       state,
     );
-    set({
-      ...committed,
+    if (!committed) return;
+    applyCommit(committed, {
       // Keep the in-flight preview and drag snapshots intact. Only metadata is
       // shared with history, so either cancel or release still owns the drag.
-      plan: { ...state.plan, meta: committed.plan.meta },
+      plan: state.liveDragItems
+        ? { ...state.plan, meta: committed.plan.meta }
+        : committed.plan,
       currentWallThickness: drawingThickness(
         measurementSystem,
         state.wallThicknessPreset,
@@ -1825,7 +1947,7 @@ export const useApp = create<AppState>((set, get) => ({
     // that junction onto the new wall's centreline, so the selection has to
     // follow it. Neither switching to the wall tool nor drawing clears a
     // connection-point selection, so this is reachable.
-    set(commit(next, state));
+    if (!applyCommit(commit(next, state))) return saveError();
     return { ok: true, wallId };
   },
   moveWall: (id, delta, coordinateLimit) => {
@@ -1861,7 +1983,12 @@ export const useApp = create<AppState>((set, get) => ({
             y: selectedConnectionPoint.y + delta.y,
           }
         : selectedConnectionPoint;
-    set(commit(next, state, heldPoint, { prepared: result.prepared }));
+    if (
+      !applyCommit(
+        commit(next, state, heldPoint, { prepared: result.prepared }),
+      )
+    )
+      return saveError();
     return { ok: true };
   },
   removeWall: (id, coordinateLimit) => {
@@ -1877,7 +2004,12 @@ export const useApp = create<AppState>((set, get) => ({
     };
     const result = prepareCheckedWallCommit(plan, next, coordinateLimit);
     if (!result.ok) return result;
-    set(commit(next, state, undefined, { prepared: result.prepared }));
+    if (
+      !applyCommit(
+        commit(next, state, undefined, { prepared: result.prepared }),
+      )
+    )
+      return saveError();
     return { ok: true };
   },
   placeOpening: (host, type, offset, width) => {
@@ -1919,7 +2051,12 @@ export const useApp = create<AppState>((set, get) => ({
     };
     const result = prepareOpeningCommit(next, id);
     if (!result.ok) return result;
-    set(commit(next, state, undefined, { prepared: result.prepared }));
+    if (
+      !applyCommit(
+        commit(next, state, undefined, { prepared: result.prepared }),
+      )
+    )
+      return saveError();
     return { ok: true, openingId: id };
   },
   updateOpening: (id, edit) => {
@@ -1958,7 +2095,12 @@ export const useApp = create<AppState>((set, get) => ({
       };
       const change = prepareOpeningCommit(next, id);
       if (!change.ok) return change;
-      set(commit(next, state, undefined, { prepared: change.prepared }));
+      if (
+        !applyCommit(
+          commit(next, state, undefined, { prepared: change.prepared }),
+        )
+      )
+        return saveError();
     }
     return { ok: true };
   },
@@ -1976,7 +2118,12 @@ export const useApp = create<AppState>((set, get) => ({
     };
     const change = prepareOpeningCommit(next);
     if (!change.ok) return change;
-    set(commit(next, state, undefined, { prepared: change.prepared }));
+    if (
+      !applyCommit(
+        commit(next, state, undefined, { prepared: change.prepared }),
+      )
+    )
+      return saveError();
     return { ok: true };
   },
   removePlanObject: (collection, id) => {
@@ -1991,26 +2138,31 @@ export const useApp = create<AppState>((set, get) => ({
         error:
           "Call get_plan and use an existing object ID of the specified type.",
       };
-    set({
-      ...commit(
+    if (
+      !applyCommit(
+        commit(
+          {
+            ...plan,
+            [collection]: objects.filter((entry) => entry.id !== id),
+            meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+          },
+          state,
+        ),
         {
-          ...plan,
-          [collection]: objects.filter((entry) => entry.id !== id),
-          meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+          ...(collection === "labels"
+            ? {
+                selectedLabels: prunedIds(
+                  state.selectedLabels,
+                  (plan.labels ?? []).filter((label) => label.id !== id),
+                ),
+                labelEditor:
+                  state.labelEditor?.id === id ? null : state.labelEditor,
+              }
+            : {}),
         },
-        state,
-      ),
-      ...(collection === "labels"
-        ? {
-            selectedLabels: prunedIds(
-              state.selectedLabels,
-              (plan.labels ?? []).filter((label) => label.id !== id),
-            ),
-            labelEditor:
-              state.labelEditor?.id === id ? null : state.labelEditor,
-          }
-        : {}),
-    });
+      )
+    )
+      return saveError();
     return { ok: true };
   },
   placeFixture: (mount) => {
@@ -2032,16 +2184,21 @@ export const useApp = create<AppState>((set, get) => ({
       ...footprint,
       id: newPlanId(state.plan, "fixture"),
     };
-    set({
-      ...commitFixtures([...(history.present.fixtures ?? []), fixture], state),
-      ...(select
-        ? {
-            ...emptySelection(),
-            selectedFixtures: new Set([fixture.id]),
-            tool: "select" as const,
-          }
-        : {}),
-    });
+    if (
+      !applyCommit(
+        commitFixtures([...(history.present.fixtures ?? []), fixture], state),
+        {
+          ...(select
+            ? {
+                ...emptySelection(),
+                selectedFixtures: new Set([fixture.id]),
+                tool: "select" as const,
+              }
+            : {}),
+        },
+      )
+    )
+      return saveError();
     return { ok: true, id: fixture.id };
   },
   fixtureResizePreview: null,
@@ -2063,7 +2220,7 @@ export const useApp = create<AppState>((set, get) => ({
         ? { ...resized, enclosure }
         : resized;
     if (next === fixture) return;
-    set(
+    applyCommit(
       commitFixtures(
         fixtures.map((item) => (item === fixture ? next : item)),
         state,
@@ -2123,8 +2280,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     if (!candidate) return;
     const copy = { ...candidate, id: newPlanId(state.plan, "fixture") };
-    set({
-      ...commitFixtures([...fixtures, copy], state),
+    applyCommit(commitFixtures([...fixtures, copy], state), {
       ...emptySelection(),
       selectedFixtures: new Set([copy.id]),
     });
@@ -2134,7 +2290,7 @@ export const useApp = create<AppState>((set, get) => ({
     const plan = history.present;
     const { next, conflict } = moveFixtureSelectionInPlan(plan, moves, labels);
     if (next !== plan) {
-      set(
+      applyCommit(
         commit(
           {
             ...next,
@@ -2210,7 +2366,10 @@ export const useApp = create<AppState>((set, get) => ({
     const labels = history.present.labels ?? [];
     if (id === undefined) {
       const id = newPlanId(history.present, "label");
-      set(commitLabels([...labels, { id, position, text }], state));
+      if (
+        !applyCommit(commitLabels([...labels, { id, position, text }], state))
+      )
+        return saveError();
       return { ok: true, id };
     }
     const label = labels.find((label) => label.id === id);
@@ -2220,14 +2379,17 @@ export const useApp = create<AppState>((set, get) => ({
         error: "Call get_plan and use an existing label ID.",
       };
     if (label.text !== text || !sameOutlinePoint(label.position, position)) {
-      set(
-        commitLabels(
-          labels.map((entry) =>
-            entry === label ? { ...label, position, text } : entry,
+      if (
+        !applyCommit(
+          commitLabels(
+            labels.map((entry) =>
+              entry === label ? { ...label, position, text } : entry,
+            ),
+            state,
           ),
-          state,
-        ),
-      );
+        )
+      )
+        return saveError();
     }
     return { ok: true, id };
   },
@@ -2271,16 +2433,19 @@ export const useApp = create<AppState>((set, get) => ({
     } else {
       nextNames.push({ anchor: room.labelPoint, name });
     }
-    set(
-      commit(
-        {
-          ...plan,
-          roomNames: nextNames,
-          meta: { ...plan.meta, updatedAt: new Date().toISOString() },
-        },
-        state,
-      ),
-    );
+    if (
+      !applyCommit(
+        commit(
+          {
+            ...plan,
+            roomNames: nextNames,
+            meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+          },
+          state,
+        ),
+      )
+    )
+      return saveError();
     return { ok: true };
   },
   selectWall: (id, additive) =>
@@ -2410,8 +2575,7 @@ export const useApp = create<AppState>((set, get) => ({
         : {}),
       meta: { ...plan.meta, updatedAt: new Date().toISOString() },
     };
-    set({
-      ...commit(next, state),
+    applyCommit(commit(next, state), {
       ...emptySelection(),
     });
   },
@@ -2451,7 +2615,7 @@ export const useApp = create<AppState>((set, get) => ({
       ),
       meta: { ...plan.meta, updatedAt: new Date().toISOString() },
     };
-    set(commit(next, state));
+    applyCommit(commit(next, state));
   },
   wallLengthEdit: null,
   setWallLengthEdit: (wallLengthEdit) => set({ wallLengthEdit }),
@@ -2480,13 +2644,24 @@ export const useApp = create<AppState>((set, get) => ({
     };
     // A nearby wall can split at an exact touch, but snapping to its
     // centreline must not change the entered length or the wall's angle.
-    set(
+    applyCommit(
       commit(next, state, resize.followPoint(selectedConnectionPoint), {
         fixedPoints: [resize.resized.a, resize.resized.b],
       }),
     );
   },
   openingEditError: null,
+  pendingOpeningHistoryActions: null,
+  startOpeningSave: () => set({ pendingOpeningHistoryActions: [] }),
+  finishOpeningSave: (placed) => {
+    const { pendingOpeningHistoryActions, projectRevision } = get();
+    set({ pendingOpeningHistoryActions: null });
+    if (!placed || !pendingOpeningHistoryActions) return;
+    for (const action of pendingOpeningHistoryActions) {
+      if (get().projectRevision !== projectRevision) break;
+      stepHistory(action);
+    }
+  },
   setOpeningEditError: (openingEditError) => set({ openingEditError }),
   setSelectedOpeningWidth: (width) => {
     const { selectedItems, updateOpening, setOpeningEditError } = get();
@@ -2494,7 +2669,9 @@ export const useApp = create<AppState>((set, get) => ({
     const [id] = selectedItems;
     const result = updateOpening(id, { width });
     setOpeningEditError(
-      result.ok ? null : { message: result.error, openingId: id },
+      result.ok || result.error === AUTOSAVE_FAILURE
+        ? null
+        : { message: result.error, openingId: id },
     );
   },
   toggleSelectedDoorHingeEdge: () => {
@@ -2511,7 +2688,7 @@ export const useApp = create<AppState>((set, get) => ({
         : item,
     );
     if (items.every((item, index) => item === plan.items[index])) return;
-    set(
+    applyCommit(
       commit(
         {
           ...plan,
@@ -2539,7 +2716,7 @@ export const useApp = create<AppState>((set, get) => ({
         : item,
     );
     if (items.every((item, index) => item === plan.items[index])) return;
-    set(
+    applyCommit(
       commit(
         {
           ...plan,
@@ -2556,137 +2733,19 @@ export const useApp = create<AppState>((set, get) => ({
     applyThemeAttr(m);
     set({ themeMode: m });
   },
-  undo: () => {
-    if (!history.past.length) return;
-    history = undoHistory(history);
-    persist();
-    // A history jump replaces the preview and ends its live drag.
-    // A held connection-point selection has no reliable meaning across a
-    // history jump (the coordinate it was grabbed at may no longer be a
-    // junction, or may now match an unrelated one), so drop it rather than
-    // risk a following nudge dragging the wrong walls.
-    set({
-      plan: history.present,
-      selectedOutlines: prunedIds(
-        get().selectedOutlines,
-        history.present.outdoorOutlines ?? [],
-      ),
-      selectedCabinets: prunedIds(
-        get().selectedCabinets,
-        history.present.cabinets ?? [],
-      ),
-      selectedStairs: prunedIds(
-        get().selectedStairs,
-        history.present.stairs ?? [],
-      ),
-      outlineDraft: [],
-      stairDraw: get().stairDraw && {
-        ...get().stairDraw!,
-        confirmation: undefined,
-      },
-      currentWallThickness: drawingThickness(
-        history.present.meta.measurementSystem,
-        get().wallThicknessPreset,
-        get().currentWallThickness,
-      ),
-      selectedConnectionPoint: null,
-      selectedLabels: new Set(),
-      selectedFixtures: prunedIds(
-        get().selectedFixtures,
-        history.present.fixtures ?? [],
-      ),
-      labelEditor: null,
-      selectedConnectionPointEndpoints: [],
-      liveDragItems: null,
-      liveDragConnectionPoint: null,
-    });
-  },
-  redo: () => {
-    if (!history.future.length) return;
-    history = redoHistory(history);
-    persist();
-    set({
-      plan: history.present,
-      selectedOutlines: prunedIds(
-        get().selectedOutlines,
-        history.present.outdoorOutlines ?? [],
-      ),
-      selectedCabinets: prunedIds(
-        get().selectedCabinets,
-        history.present.cabinets ?? [],
-      ),
-      selectedStairs: prunedIds(
-        get().selectedStairs,
-        history.present.stairs ?? [],
-      ),
-      outlineDraft: [],
-      stairDraw: get().stairDraw && {
-        ...get().stairDraw!,
-        confirmation: undefined,
-      },
-      currentWallThickness: drawingThickness(
-        history.present.meta.measurementSystem,
-        get().wallThicknessPreset,
-        get().currentWallThickness,
-      ),
-      selectedConnectionPoint: null,
-      selectedLabels: new Set(),
-      selectedFixtures: prunedIds(
-        get().selectedFixtures,
-        history.present.fixtures ?? [],
-      ),
-      labelEditor: null,
-      selectedConnectionPointEndpoints: [],
-      liveDragItems: null,
-      liveDragConnectionPoint: null,
-    });
-  },
+  undo: () => stepHistory("undo"),
+  redo: () => stepHistory("redo"),
   marquee: null,
   setMarquee: (m) => set({ marquee: m }),
-  loadPlan: (p) => {
-    // Loading a document starts a fresh undo timeline.
-    history = createHistory(p);
-    persist();
-    set({
-      plan: history.present,
-      openingEditError: null,
-      projectRevision: get().projectRevision + 1,
-      selectedOutlines: new Set(),
-      selectedStairs: new Set(),
-      selectedCabinets: new Set(),
-      selectedStairRun: ORIGINAL_STAIR_RUN,
-      outlineDraft: [],
-      stairDraw: null,
-      currentWallThickness: drawingThickness(
-        history.present.meta.measurementSystem,
-        get().wallThicknessPreset,
-        get().currentWallThickness,
-      ),
-      selectedWalls: new Set(),
-      selectedItems: new Set(),
-      selectedRoomPoint: null,
-      selectedLabels: new Set(),
-      selectedFixtures: new Set(),
-      labelEditor: null,
-      marquee: null,
-      // Loading a document ends any in-progress drag; drop its pre-drag snapshot
-      // so a stale one can't reconcile the new plan against the old doc's items.
-      liveDragItems: null,
-      liveDragConnectionPoint: null,
-      // A held connection-point selection has no reliable meaning against a
-      // freshly loaded plan (wall ids may collide with an unrelated junction
-      // in the new doc), so drop it rather than risk a following nudge
-      // dragging the wrong walls.
-      selectedConnectionPoint: null,
-      selectedConnectionPointEndpoints: [],
-    });
+  loadPlan: (plan) => {
+    if (persist(createHistory(plan))) set(replacePlanState(get()));
   },
   translateSelection: (dx, dy) => {
     const state = get();
     if (state.liveDragItems) return;
     const { next, conflict } = translatePlanSelection(state, dx, dy);
     if (next === state.plan) return conflict;
-    set(
+    applyCommit(
       commit(
         {
           ...next,
@@ -2763,7 +2822,7 @@ export const useApp = create<AppState>((set, get) => ({
     // plan, so a following nudge moves the whole welded junction instead of
     // silently un-welding it. It tracks the nudged coordinate, not the
     // pre-nudge one.
-    set(
+    applyCommit(
       commit(next, get(), {
         x: selectedConnectionPoint.x + dx,
         y: selectedConnectionPoint.y + dy,
@@ -2878,10 +2937,10 @@ export const useApp = create<AppState>((set, get) => ({
     // another junction), commit() re-derives its membership from the
     // just-committed plan — otherwise a subsequent nudge would keep moving only
     // the grab-time set and silently un-weld the junction just created.
-    set({
-      ...commit(next, get()),
+    const applied = applyCommit(commit(next, get()), {
       liveDragItems: null,
       liveDragConnectionPoint: null,
     });
+    if (!applied && get().liveDragItems) get().cancelLiveDrag();
   },
 }));

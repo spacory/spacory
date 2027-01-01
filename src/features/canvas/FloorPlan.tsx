@@ -17,7 +17,7 @@ import {
   selectionUsesDragOrigin,
   translateLabelSelection,
 } from "@app/selection";
-import { useApp } from "@app/store";
+import { AUTOSAVE_FAILURE, useApp } from "@app/store";
 import {
   type CanvasPoint,
   computePinchView,
@@ -420,6 +420,14 @@ export function FloorPlan() {
   }, []);
   const [outlineCursor, setOutlineCursor] = useState<Point | null>(null);
   const [opening, setOpening] = useState<Opening | null>(null);
+  const openingSaveFrame = useRef<number | null>(null);
+  const cancelOpeningSave = useCallback(() => {
+    if (openingSaveFrame.current === null) return;
+    cancelAnimationFrame(openingSaveFrame.current);
+    openingSaveFrame.current = null;
+    useApp.getState().finishOpeningSave(false);
+  }, []);
+  useEffect(() => cancelOpeningSave, [cancelOpeningSave]);
   const [dragging, setDragging] = useState<boolean>(false);
   const selectionDrag = useRef<{
     start: Point;
@@ -484,7 +492,7 @@ export function FloorPlan() {
     setMovingEndpoint(null);
     setDrawingWall(null);
     setCursor(null);
-    setOpening(null);
+    if (openingSaveFrame.current === null) setOpening(null);
     setDragging(false);
     if (state.marquee) setMarquee(null);
   }, [setMarquee]);
@@ -498,7 +506,10 @@ export function FloorPlan() {
       useApp.subscribe((state, previous) => {
         const viewportChanged = state.view !== previous.view;
         const toolChanged = state.tool !== previous.tool;
-        if (toolChanged) cancelPointerEdit();
+        const projectChanged =
+          state.projectRevision !== previous.projectRevision;
+        if (projectChanged) cancelOpeningSave();
+        if (toolChanged || projectChanged) cancelPointerEdit();
         if (viewportChanged && state.tool === "stairs")
           state.pointStairDraw(undefined);
         if (
@@ -528,6 +539,7 @@ export function FloorPlan() {
       }),
     [
       cancelDrawnSelectionDrag,
+      cancelOpeningSave,
       cancelPointerEdit,
       clearOutlinePress,
       clearStairPress,
@@ -908,10 +920,38 @@ export function FloorPlan() {
   };
 
   const commitOpening = (draft: Opening, offset: number, length: number) => {
-    const result = placeOpening(draft.host, draft.type, offset, length);
-    useApp
-      .getState()
-      .setOpeningEditError(result.ok ? null : { message: result.error });
+    if (openingSaveFrame.current !== null) return;
+    const state = useApp.getState();
+    if (!state.plan.walls.includes(draft.host)) {
+      setOpening(null);
+      return;
+    }
+    setOpening({
+      ...draft,
+      startOffset: offset,
+      currentOffset: offset + length,
+    });
+    // Give the finalized preview a paint before synchronous plan preparation
+    // and localStorage work. The preview stays mounted for the whole write.
+    state.startOpeningSave();
+    openingSaveFrame.current = requestAnimationFrame(() => {
+      openingSaveFrame.current = requestAnimationFrame(() => {
+        openingSaveFrame.current = null;
+        let placed = false;
+        try {
+          const result = placeOpening(draft.host, draft.type, offset, length);
+          placed = result.ok;
+          state.setOpeningEditError(
+            result.ok || result.error === AUTOSAVE_FAILURE
+              ? null
+              : { message: result.error },
+          );
+        } finally {
+          setOpening(null);
+          state.finishOpeningSave(placed);
+        }
+      });
+    });
   };
 
   // Arm a single-wall-endpoint drag (detach). Shared by the select-first
@@ -1486,6 +1526,7 @@ export function FloorPlan() {
     }
 
     if (isOpeningType(tool)) {
+      if (openingSaveFrame.current !== null) return;
       const near = findNearestWall(world, plan.walls, 30); // 30 units tolerance
       if (!near) return; // click ignored if not near any wall
       const startOffset =
@@ -1508,7 +1549,6 @@ export function FloorPlan() {
           Math.abs(startOffset - opening.startOffset),
         );
         commitOpening(opening, offset, length);
-        setOpening(null);
       }
       return;
     }
@@ -1707,7 +1747,8 @@ export function FloorPlan() {
       if (near?.wall !== opening.host) return;
       const next =
         Math.round(near.offset / plan.meta.gridSize) * plan.meta.gridSize;
-      setOpening({ ...opening, currentOffset: next });
+      if (openingSaveFrame.current === null)
+        setOpening({ ...opening, currentOffset: next });
     }
   };
 
@@ -1875,8 +1916,7 @@ export function FloorPlan() {
         );
         if (placement) {
           commitOpening(opening, placement.offset, placement.length);
-        }
-        setOpening(null);
+        } else setOpening(null);
       }
       setDragging(false);
       return;
