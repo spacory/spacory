@@ -40,12 +40,10 @@
 # Env overrides:
 #   CLAUDE_PERMISSION_MODE   default: acceptEdits
 #                            (use "bypassPermissions" for fully unattended runs)
-#   CLAUDE_MODEL             default: the session default model. Set in
-#                            .agents/.env to pin (dispatch.sh sources it); this
-#                            repo defaults to "sonnet".
-#   CLAUDE_EFFORT            default: the CLI's default effort. Set in
-#                            .agents/.env to pin a reasoning-effort level (e.g.
-#                            "medium"); passed through as `--effort`.
+#   AGENT_PROVIDER          default: claude
+#   AGENT_MODEL             default: the selected CLI's configured model
+#   AGENT_EFFORT            default: the selected CLI's configured effort
+# Provider and model also support role and mode overrides. See README.md.
 #
 # Note: for an unattended headless run to not stall, the GitHub commands the
 # agent uses must be permitted. This repo's .claude/settings.json allows git and
