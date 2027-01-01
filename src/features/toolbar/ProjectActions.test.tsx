@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { serializePlan } from "@app/io";
-import { PASSAGE_HISTORY_STORAGE_KEY } from "@app/persistence";
+import { HISTORY_STORAGE_KEY } from "@app/persistence";
 import { createInitialPlan, type Plan, type Wall } from "@app/schema";
 import { useApp } from "@app/store";
 import { FloorPlan } from "@features/canvas/FloorPlan";
@@ -214,7 +214,7 @@ describe("ProjectActions — Export menu", () => {
 
   it("rejects duplicate wall IDs before replacing the active project", async () => {
     const { plan, projectRevision } = useApp.getState();
-    const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
     const invalid = roomPlan();
     invalid.walls[2].id = invalid.walls[0].id;
     const alert = vi.spyOn(window, "alert").mockImplementation(() => {});
@@ -230,7 +230,7 @@ describe("ProjectActions — Export menu", () => {
     );
     expect(useApp.getState().plan).toBe(plan);
     expect(useApp.getState().projectRevision).toBe(projectRevision);
-    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
   });
 
   it("round-trips drawn and split walls with their attachments after generated ID collisions", async () => {
@@ -1100,7 +1100,7 @@ describe("ProjectActions — Export menu", () => {
     state.setMeasurementSystem("imperial");
     state.selectWall("w1");
     const before = useApp.getState();
-    const history = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    const history = localStorage.getItem(HISTORY_STORAGE_KEY);
     expect(history).not.toBeNull();
 
     render(<ProjectActions />);
@@ -1136,7 +1136,7 @@ describe("ProjectActions — Export menu", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(downloads).toHaveLength(0);
     expect(useApp.getState()).toBe(before);
-    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(history);
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(history);
     const reopened = openImageDialog();
     expect(
       within(reopened).getByRole<HTMLInputElement>("checkbox", {

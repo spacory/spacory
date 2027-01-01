@@ -127,8 +127,10 @@ connected room structures.
   that fit and uses any remaining space for Redo.
 - ♻️ **Autosave** — the working plan and the viewport (pan/zoom) are persisted to
   `localStorage` and restored on reload. Returning to a tab loads the latest
-  saved plan and Undo history. If an edit cannot be saved, the editor shows an
-  autosave notice and restores the previous plan.
+  plan and history for that draft. Live and preview builds have separate
+  drafts. This autosave version starts fresh. To carry over an earlier plan
+  or move one between builds, export and import its JSON. If an edit cannot
+  be saved, the editor shows an autosave notice and restores the previous plan.
 - 💾 **Import / export** — load a plan from JSON or download it from **Export → JSON**.
   If a JSON import is invalid, the editor shows the error and keeps the current
   plan. Entity IDs must be unique across the plan.

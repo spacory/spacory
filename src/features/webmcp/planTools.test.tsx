@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
 import { parsePlan, serializePlan } from "@app/io";
-import {
-  loadPersistedHistory,
-  PASSAGE_HISTORY_STORAGE_KEY,
-} from "@app/persistence";
+import { HISTORY_STORAGE_KEY, loadPersistedHistory } from "@app/persistence";
 import {
   type CabinetRun,
   createInitialPlan,
@@ -175,13 +172,13 @@ it("owns tool registration across mount, plan replacement and unmount", () => {
   act(() => {
     useApp.getState().loadPlan(newPlan);
     // Exercise a callback already dispatched before React can clean up.
-    const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
     expect(oldProjectAdd(wall)).toMatchObject({
       ok: false,
       error: expect.stringContaining("Rediscover"),
     });
     expect(useApp.getState().plan).toBe(newPlan);
-    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
   });
   expect([...registered.keys()]).toEqual(toolNames);
   const activeAdd = registered.get("add_wall")!.execute;
@@ -225,7 +222,7 @@ it("rejects malformed or cancelled calls and leaves history and the current drag
     additionalProperties: false,
   });
   const plan = useApp.getState().plan;
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   for (const input of [
     null,
     {},
@@ -250,7 +247,7 @@ it("rejects malformed or cancelled calls and leaves history and the current drag
   });
   expect(useApp.getState().liveDragItems).toBe(plan.items);
   expect(useApp.getState().plan).toBe(plan);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
 });
 
 it("rejects out-of-range dimensions and renders minimum thickness at the coordinate limit", () => {
@@ -269,7 +266,7 @@ it("rejects out-of-range dimensions and renders minimum thickness at the coordin
     b: { x: 440, y },
     thickness: 1,
   });
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   for (const input of [
     atY(Number.MAX_SAFE_INTEGER - 1),
     atY(1_000_001),
@@ -279,7 +276,7 @@ it("rejects out-of-range dimensions and renders minimum thickness at the coordin
     expect(add.execute(input)).toMatchObject({ ok: false });
   }
   expect(useApp.getState().plan.walls).toEqual([]);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
 
   act(() => expect(add.execute(atY(1_000_000))).toMatchObject({ ok: true }));
   const polygon = screen
@@ -600,7 +597,7 @@ it("commits an imported junction split only when the new opening still fits", ()
   };
   const add = registered.get("add_opening")!.execute;
   const input = { wallId: "host", planVersion, type: "door" };
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   act(() => {
     expect(add({ ...input, offset: 75, width: 250 })).toMatchObject({
       ok: false,
@@ -608,7 +605,7 @@ it("commits an imported junction split only when the new opening still fits", ()
     });
   });
   expect(useApp.getState().plan).toBe(imported);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
 
   act(() => {
     expect(add({ ...input, offset: 250, width: 90 })).toMatchObject({
@@ -731,7 +728,7 @@ it.each(
   render(<App />);
   const read = registered.get("get_plan")!.execute;
   const { planVersion } = read({}) as { planVersion: string };
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   act(() => {
     expect(
       registered.get(tool)!.execute({ ...input, planVersion }),
@@ -742,7 +739,7 @@ it.each(
   });
   expect(useApp.getState().plan).toBe(imported);
   expect(read({})).toMatchObject({ planVersion });
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
 });
 
 it("rejects opening removal that would discard an unrelated hosted fixture", () => {
@@ -868,7 +865,7 @@ it("rejects stale targets, invalid spans and window hinge edits without changes"
   });
   const current = read();
   const { plan } = useApp.getState();
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   expect(add({ ...window, planVersion: first.planVersion })).toMatchObject({
     ok: false,
     error: expect.stringContaining("planVersion"),
@@ -892,7 +889,7 @@ it("rejects stale targets, invalid spans and window hinge edits without changes"
     }),
   ).toMatchObject({ ok: false, error: expect.stringContaining("inside") });
   expect(useApp.getState().plan).toBe(plan);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
   act(() => useApp.getState().beginLiveDrag());
   expect(
     edit({
@@ -1731,7 +1728,7 @@ it("shares manual history and viewport behavior and returns export data through 
   act(() =>
     useApp.getState().setView(() => ({ panX: -1800, panY: 4000, scale: 0.2 })),
   );
-  const history = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const history = localStorage.getItem(HISTORY_STORAGE_KEY);
   const fitted = call("fit_view", { planVersion: done.planVersion });
   expect(fitted).toMatchObject({
     ok: true,
@@ -1739,7 +1736,7 @@ it("shares manual history and viewport behavior and returns export data through 
     view: useApp.getState().view,
   });
   expect(useApp.getState().view.panX).not.toBe(-1800);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(history);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(history);
 
   expect(call("export_plan_data", { format: "json" })).toMatchObject({
     ok: true,
@@ -1762,7 +1759,7 @@ it("shares manual history and viewport behavior and returns export data through 
   expect(call("export_plan_data", { format: "png" })).toMatchObject({
     ok: false,
   });
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(history);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(history);
 });
 
 it.each([
@@ -1783,7 +1780,7 @@ it.each([
   canvasPointer(canvas, "pointerup", 1, 300, 100);
   const { plan, outlineDraft } = useApp.getState();
   expect(outlineDraft).toHaveLength(2);
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   const { planVersion } = registered.get("get_plan")!.execute({}) as {
     planVersion: string;
   };
@@ -1797,7 +1794,7 @@ it.each([
   );
   expect(useApp.getState().outlineDraft).toBe(outlineDraft);
   expect(useApp.getState().plan).toBe(plan);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
 
   act(() => useApp.getState().setTool("select"));
   act(() =>
@@ -1957,7 +1954,7 @@ it("allows Fit and history tools after blur interrupts a wall drag without a rel
   canvasPointer(canvas, "pointerdown", 1, 100, 240);
   canvasPointer(canvas, "pointermove", 1, 300, 240);
   expect(canvas.querySelector('line[stroke-dasharray="6 4"]')).toBeTruthy();
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   const plan = useApp.getState().plan;
 
   fireEvent.blur(window);
@@ -1967,7 +1964,7 @@ it("allows Fit and history tools after blur interrupts a wall drag without a rel
   canvasPointer(canvas, "pointermove", 1, 300, 240, "mouse", 0);
   expect(canvas.querySelector('line[stroke-dasharray="6 4"]')).toBeNull();
   expect(useApp.getState().plan).toBe(plan);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
   const { planVersion } = registered.get("get_plan")!.execute({}) as {
     planVersion: string;
   };
@@ -2021,7 +2018,7 @@ it.each([
   canvasPointer(canvas, "pointerup", 1, 260, 320);
   expect(screen.getByRole("button", { name: "Confirm landing" })).toBeTruthy();
   const { plan, stairDraw } = useApp.getState();
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   const readPlan = registered.get("get_plan")!.execute;
   const { planVersion } = readPlan({}) as { planVersion: string };
   const execute = registered.get(action)!.execute;
@@ -2034,7 +2031,7 @@ it.each([
   );
   expect(useApp.getState().stairDraw).toBe(stairDraw);
   expect(useApp.getState().plan).toBe(plan);
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
   expect(readPlan({})).toMatchObject({ planVersion });
 
   fireEvent.click(screen.getByRole("button", { name: button }));
@@ -2060,7 +2057,7 @@ it.each([
   render(<App />);
   const read = registered.get("get_plan")!.execute;
   const { planVersion } = read({}) as { planVersion: string };
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   const input = {
     wallId: "other",
     planVersion,
@@ -2074,7 +2071,7 @@ it.each([
   });
   expect(useApp.getState().plan).toBe(original);
   expect(read({})).toMatchObject({ planVersion });
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
 });
 
 it("rejects a move that would weld an endpoint beyond the supported range", () => {
@@ -2094,7 +2091,7 @@ it("rejects a move that would weld an endpoint beyond the supported range", () =
   render(<App />);
   const read = registered.get("get_plan")!.execute;
   const { planVersion } = read({}) as { planVersion: string };
-  const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+  const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
   act(() => {
     expect(
       registered.get("move_wall")!.execute({
@@ -2109,7 +2106,7 @@ it("rejects a move that would weld an endpoint beyond the supported range", () =
   });
   expect(useApp.getState().plan).toBe(original);
   expect(read({})).toMatchObject({ planVersion });
-  expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+  expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
   act(() => {
     expect(
       registered.get("move_wall")!.execute({

@@ -76,16 +76,16 @@ retained and persisted cheaply. Capped at `MAX_STEPS` as a backstop.
 
 ### Persistence (`app/persistence.ts`)
 
-The whole history is autosaved to `localStorage` on every commit/undo/redo/load,
-and rehydrated on startup. Saving keys off **discrete history commits**, so the
-live wall-drag preview (which deliberately doesn't commit) is naturally excluded
-— no debounce needed. `present` is validated through `io.ts` on load; a corrupt
-or outdated payload is ignored. A quota failure falls back to saving present-only.
-A preview shares the live editor's autosave only while the current plan and
-both history stacks use fixture geometry the live editor supports. Once a
-preview saves a separate fixture draft, later edits stay in that draft.
-The live editor uses its own fixture history key and records when a shared
-save replaces that history, so a reload can recover from interrupted cleanup.
+Each draft stores its plan and patch history in one versioned `localStorage`
+record. Live and preview builds use separate records. The editor validates
+`present` through `io.ts` when it restores a draft. Tabs reload a changed
+record on focus and check for a newer record before saving.
+
+Saving follows **discrete history commits**, so a live drag preview stays
+transient. If the full record exceeds quota, the writer keeps the newest
+Undo steps that fit, then the newest Redo steps that fit. The store applies
+the plan and history after a successful write. The current storage keys
+start fresh from earlier autosaves.
 
 ### Serialization boundary (`app/io.ts`)
 

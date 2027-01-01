@@ -427,7 +427,7 @@ export function selectOpeningForProperties(state: AppState): Item | undefined {
 // startup; else start fresh. Reassigned wholesale on each mutation.
 const initialDraft = loadPersistedDraft();
 let history = initialDraft?.history ?? createHistory(createInitialPlan());
-let source = initialDraft?.source ?? null;
+let savedText = initialDraft?.text ?? null;
 
 export const AUTOSAVE_FAILURE =
   "Autosave failed. Your edit was not saved and the plan stayed unchanged.";
@@ -441,27 +441,27 @@ function saveError(): EditResult & { ok: false } {
 }
 
 function persist(next: typeof history): boolean {
-  const result = savePersistedHistory(next, source);
+  const result = savePersistedHistory(next, savedText);
   if (result.status === "stale") {
-    if (result.draft.source.text !== source?.text) adoptDraft(result.draft);
+    adoptDraft(result.draft);
     return false;
   }
   if (result.status === "failed") {
     useApp.setState({ autosaveError: "failed" });
     return false;
   }
-  ({ history, source } = result.draft);
+  ({ history, text: savedText } = result.draft);
   return true;
 }
 
 function adoptDraft(draft: NonNullable<ReturnType<typeof loadPersistedDraft>>) {
-  ({ history, source } = draft);
+  ({ history, text: savedText } = draft);
   useApp.setState(replacePlanState(useApp.getState()));
 }
 
 export function refreshPersistedDraft() {
-  const draft = loadPersistedDraft(source);
-  if (draft && draft.source.text !== source?.text) adoptDraft(draft);
+  const draft = loadPersistedDraft(savedText);
+  if (draft) adoptDraft(draft);
 }
 
 function mountedObjects(plan: Plan): WallMountedObject[] {

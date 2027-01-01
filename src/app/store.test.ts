@@ -12,10 +12,7 @@ import { getFixtureGeometry } from "@geometry/fixtures";
 import { getPointOnWall, getWallLength, MIN_WALL_LENGTH } from "@geometry/wall";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { uid } from "../util/uid";
-import {
-  loadPersistedHistory,
-  PASSAGE_HISTORY_STORAGE_KEY,
-} from "./persistence";
+import { HISTORY_STORAGE_KEY, loadPersistedHistory } from "./persistence";
 import { previewWallResize, useApp } from "./store";
 import { MIN_SCALE } from "./viewport";
 
@@ -374,14 +371,12 @@ describe("setSelectedWallLength", () => {
     const stem = wall("stem", 350, 0, 350, 200);
     loadWithSelection([host, stem], ["host"]);
     const before = useApp.getState().plan;
-    const historyBefore = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    const historyBefore = localStorage.getItem(HISTORY_STORAGE_KEY);
 
     expect(previewWallResize(before, host, 300, "a")).toBe("blocked-junction");
     useApp.getState().setSelectedWallLength(300, "a");
     expect(useApp.getState().plan).toBe(before);
-    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(
-      historyBefore,
-    );
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(historyBefore);
 
     useApp.getState().setSelectedWallLength(350, "a");
     expect(useApp.getState().plan.walls).toEqual([
@@ -394,14 +389,12 @@ describe("setSelectedWallLength", () => {
     const stem = wall("stem", 0.5, 0, 0.5, 200);
     loadWithSelection([wall("host", 0, 0, 400, 0), stem], ["stem"]);
     const before = useApp.getState().plan;
-    const historyBefore = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    const historyBefore = localStorage.getItem(HISTORY_STORAGE_KEY);
 
     expect(previewWallResize(before, stem, 150, "b")).toBe("blocked-junction");
     useApp.getState().setSelectedWallLength(150, "b");
     expect(useApp.getState().plan).toBe(before);
-    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(
-      historyBefore,
-    );
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(historyBefore);
 
     useApp.getState().setSelectedWallLength(150, "a");
     expect(useApp.getState().plan.walls).toEqual([
@@ -966,13 +959,13 @@ describe("mid-span wall splitting on commit", () => {
     const state = useApp.getState();
     const before = planWith([wall("same", 0, 0, 100, 0)]);
     state.loadPlan(before);
-    const saved = localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY);
+    const saved = localStorage.getItem(HISTORY_STORAGE_KEY);
     expect(state.addWall(wall("same", 0, 120, 100, 120))).toMatchObject({
       ok: false,
       error: expect.stringContaining("same"),
     });
     expect(useApp.getState().plan).toBe(before);
-    expect(localStorage.getItem(PASSAGE_HISTORY_STORAGE_KEY)).toBe(saved);
+    expect(localStorage.getItem(HISTORY_STORAGE_KEY)).toBe(saved);
   });
 
   it("splits the host and welds the endpoint when a wall is drawn onto its span", () => {

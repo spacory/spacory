@@ -569,7 +569,7 @@ describe("FloorPlan touch gestures", () => {
         ...otherTab.history.present,
         items: [passage, second],
       }),
-      otherTab.source,
+      otherTab.text,
     );
 
     act(() => {
