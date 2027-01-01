@@ -13,6 +13,10 @@ after the edit. Older editors can overwrite passages in fixture keys, and
 older previews can move the shared key into their own fixture storage. Edits
 from the shared key or involving passages require a protected destination.
 If that destination cannot fit, keep the last successful save.
+When a fixture draft saves to protected storage, store a fingerprint of the
+legacy record with the new save. A reload or later edit can finish interrupted
+cleanup, even for fixture records that predate revision IDs. A different record
+at the same key remains recoverable.
 
 ## Render open passages from the host wall thickness
 

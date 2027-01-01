@@ -281,6 +281,106 @@ describe("savePersistedHistory / loadPersistedHistory", () => {
     expect(loadPersistedHistory()?.present.walls[0].b.x).toBe(420);
   });
 
+  it.each([
+    "reload",
+    "next edit",
+  ])("retries interrupted fixture cleanup on %s before it consumes quota", (trigger) => {
+    vi.stubGlobal("location", { pathname: "/spacory/preview/pr-206/" });
+    const storage = localStorage;
+    const fixtureKey = PREVIEW_FIXTURE_HISTORY_STORAGE_KEY;
+    const activeKey = PREVIEW_PASSAGE_HISTORY_STORAGE_KEY;
+    const legacy = JSON.stringify({
+      format: 3,
+      ...createHistory({
+        ...planNamed("Legacy fixture", 420),
+        fixtures: [electrical],
+      }),
+    });
+    storage.setItem(fixtureKey, legacy);
+
+    const removeItem = storage.removeItem;
+    const cleanup = vi
+      .spyOn(storage, "removeItem")
+      .mockImplementation((key) => {
+        if (key === fixtureKey) throw new Error("Interrupted after writing");
+        removeItem(key);
+      });
+    const loaded = loadPersistedDraft()!;
+    const saved = savePersistedHistory(
+      commit(loaded.history, {
+        ...loaded.history.present,
+        walls: planNamed("", 650).walls,
+      }),
+      loaded.source,
+    );
+    if (saved.status !== "saved") throw new Error("Protected save failed");
+    expect(storage.getItem(fixtureKey)).toBe(legacy);
+
+    // A successful edit while cleanup is still blocked must carry the
+    // fingerprint forward, including when the same tab skips rehydration.
+    const resized = commit(saved.draft.history, {
+      ...saved.draft.history.present,
+      walls: planNamed("", 800).walls,
+    });
+    const later = savePersistedHistory(resized, saved.draft.source);
+    if (later.status !== "saved") throw new Error("Protected edit failed");
+    expect(storage.getItem(fixtureKey)).toBe(legacy);
+
+    const quota = legacy.length + storage.getItem(activeKey)!.length;
+    const setItem = storage.setItem;
+    vi.spyOn(storage, "setItem").mockImplementation((key, value) => {
+      if (value.length + (storage.getItem(fixtureKey)?.length ?? 0) > quota)
+        throw new DOMException("Full", "QuotaExceededError");
+      setItem(key, value);
+    });
+    cleanup.mockRestore();
+    const current = trigger === "reload" ? loadPersistedDraft()! : later.draft;
+    if (trigger === "reload") expect(storage.getItem(fixtureKey)).toBeNull();
+    const renamed = commit(current.history, {
+      ...current.history.present,
+      meta: { ...current.history.present.meta, name: "x".repeat(300) },
+    });
+    expect(savePersistedHistory(renamed, current.source).status).toBe("saved");
+    expect(storage.getItem(fixtureKey)).toBeNull();
+    expect(loadPersistedHistory()).toEqual(renamed);
+  });
+
+  it("preserves a different legacy fixture record after interrupted live cleanup", () => {
+    const storage = localStorage;
+    const fixtureKey = FIXTURE_HISTORY_STORAGE_KEY;
+    const fixtureRecord = (name: string, length: number) =>
+      JSON.stringify({
+        format: 3,
+        ...createHistory({
+          ...planNamed(name, length),
+          fixtures: [electrical],
+        }),
+      });
+    storage.setItem(fixtureKey, fixtureRecord("Legacy fixture", 420));
+    const cleanup = vi
+      .spyOn(storage, "removeItem")
+      .mockImplementationOnce(() => {
+        throw new Error("Interrupted after writing");
+      });
+    const loaded = loadPersistedDraft()!;
+    const renamed = commit(loaded.history, planNamed("Saved live draft", 650));
+    expect(savePersistedHistory(renamed, loaded.source).status).toBe("saved");
+    expect(cleanup).toHaveBeenCalledWith(fixtureKey);
+
+    const distinct = fixtureRecord("Distinct fixture draft", 500);
+    storage.setItem(fixtureKey, distinct);
+    const active = loadPersistedDraft()!;
+    expect(active.history).toEqual(renamed);
+    expect(
+      savePersistedHistory(undo(active.history), active.source).status,
+    ).toBe("saved");
+    expect(storage.getItem(fixtureKey)).toBe(distinct);
+    storage.removeItem(PASSAGE_HISTORY_STORAGE_KEY);
+    expect(loadPersistedHistory()?.present.meta.name).toBe(
+      "Distinct fixture draft",
+    );
+  });
+
   it("keeps a legacy shared draft intact when live cannot save to an isolated key", () => {
     const storage = localStorage;
     const initial = {

@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2.js";
+import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
 import { applyPatch, compare, type Operation } from "fast-json-patch";
 import { uid } from "../util/uid";
 import { type History, MAX_STEPS } from "./history";
@@ -21,7 +23,10 @@ const HISTORY_FORMAT = 3;
 const PREVIEW_HISTORY_FORMAT = 4;
 
 type FixtureSave = { key: string; revision: string | null };
-type SaveMetadata = { fixtureRevision?: string };
+type SaveMetadata = {
+  fixtureRevision?: string;
+  replacedFixtureFingerprint?: string;
+};
 
 function isPreviewEditor(): boolean {
   return /(?:^|\/)preview\/pr-\d+(?:\/|$)/.test(
@@ -185,6 +190,10 @@ function readHistoryEnvelope(storage: Storage, key: string) {
       fixtureRevision:
         typeof raw.fixtureRevision === "string" ? raw.fixtureRevision : null,
       replacedFixtureSave: raw.replacedFixtureSave as FixtureSave | undefined,
+      replacedFixtureFingerprint:
+        typeof raw.replacedFixtureFingerprint === "string"
+          ? raw.replacedFixtureFingerprint
+          : undefined,
       activePassageRecovery: raw.activePassageRecovery === true,
       // Recognize drafts written by the earlier shared-key fallback.
       liveOnly: raw.liveOnly === true,
@@ -368,6 +377,34 @@ function activeRecordUnchanged(
   }
 }
 
+function fixtureFingerprint(text: string): string {
+  // JSON escaping preserves lone surrogates through UTF-8 encoding.
+  return bytesToHex(sha256(utf8ToBytes(JSON.stringify(text))));
+}
+
+function retryFixtureCleanup(storage: Storage, preview: boolean) {
+  try {
+    const key = fixtureHistoryKey(preview);
+    const text = storage.getItem(key);
+    if (text === null) return;
+    const protectedKey = passageHistoryKey(preview);
+    const record = readHistoryEnvelope(storage, protectedKey);
+    if (!record?.replacedFixtureFingerprint) return;
+    const fingerprint = record.replacedFixtureFingerprint;
+    if (
+      fingerprint !== fixtureFingerprint(text) ||
+      readStoredHistory(storage, protectedKey)?.text !== record.text
+    )
+      return;
+
+    removeHistory(storage, key, text);
+    // Keep the fingerprint on later writes while this record still needs cleanup.
+    if (storage.getItem(key) === text) return { text, fingerprint };
+  } catch {
+    // Storage access is best-effort.
+  }
+}
+
 function knownSharedText(source?: DraftSource | null): string | undefined {
   // Recovering a shared copy the tab already saw leaves its fixture draft active.
   return source?.sharedText === source?.text ? undefined : source?.sharedText;
@@ -380,21 +417,29 @@ export function loadPersistedDraft(
   const storage = getStorage();
   if (!storage) return null;
   const preview = isPreviewEditor();
+  const pendingCleanup = retryFixtureCleanup(storage, preview);
   return activeRecordUnchanged(storage, passageHistoryKey(preview), source)
     ? null
-    : readDraft(storage, preview, knownSharedText(source));
+    : readDraft(
+        storage,
+        preview,
+        knownSharedText(source),
+        pendingCleanup?.text,
+      );
 }
 
 function readDraft(
   storage: Storage,
   preview: boolean,
   unchangedSharedText?: string,
+  replacedFixtureText?: string,
 ): PersistedDraft | null {
   const key = fixtureHistoryKey(preview);
   const recoveryKey = preview
     ? RECOVERED_PASSAGE_HISTORY_STORAGE_KEY
     : passageHistoryKey(false);
-  const isolated = readStoredHistory(storage, key);
+  const fixture = readStoredHistory(storage, key);
+  const isolated = fixture?.text === replacedFixtureText ? null : fixture;
   const sharedRecord = readStoredHistory(storage, HISTORY_STORAGE_KEY);
   const shared = preview && sharedRecord?.liveOnly ? null : sharedRecord;
   const sharedPassage = shared && !supportsLegacyOpenings(shared.source);
@@ -467,12 +512,14 @@ export function savePersistedHistory(
   if (!storage) return { status: "failed" };
   const preview = isPreviewEditor();
   const activeKey = passageHistoryKey(preview);
+  const fixtureKey = fixtureHistoryKey(preview);
   try {
+    const pendingCleanup = retryFixtureCleanup(storage, preview);
     let current = source;
     let loaded: PersistedDraft | null = null;
     if (!activeRecordUnchanged(storage, activeKey, source)) {
       const knownShared = knownSharedText(source);
-      loaded = readDraft(storage, preview, knownShared);
+      loaded = readDraft(storage, preview, knownShared, pendingCleanup?.text);
       if (
         source !== undefined &&
         loaded &&
@@ -485,7 +532,9 @@ export function savePersistedHistory(
         // original draft when handing control back to the editor.
         return {
           status: "stale",
-          draft: readDraft(storage, preview) ?? loaded,
+          draft:
+            readDraft(storage, preview, undefined, pendingCleanup?.text) ??
+            loaded,
         };
       }
       current = loaded?.source;
@@ -502,10 +551,17 @@ export function savePersistedHistory(
       currentKey && (isPassageSlot(currentKey, activeKey) || recovery)
         ? currentKey
         : activeKey;
-    const draft = writeHistory(storage, key, history);
+    const replacedFixtureFingerprint =
+      current?.key === fixtureKey
+        ? fixtureFingerprint(current.text)
+        : pendingCleanup?.fingerprint;
+    const draft = writeHistory(storage, key, history, {
+      replacedFixtureFingerprint:
+        key === activeKey ? replacedFixtureFingerprint : undefined,
+    });
     if (draft) {
       if (
-        current?.key === fixtureHistoryKey(preview) ||
+        current?.key === fixtureKey ||
         (current?.key === HISTORY_STORAGE_KEY &&
           readHistoryEnvelope(storage, current.key)?.liveOnly)
       )
@@ -517,7 +573,7 @@ export function savePersistedHistory(
     // overwrite passages in a fixture key.
     if (
       loaded &&
-      loaded.source.key === fixtureHistoryKey(preview) &&
+      loaded.source.key === fixtureKey &&
       storage.getItem(loaded.source.key) === loaded.source.text &&
       supportsLegacyOpenings(loaded.history) &&
       supportsLegacyOpenings(history)
@@ -535,8 +591,8 @@ function writeHistory(
   storage: Storage,
   key: string,
   history: History,
+  metadata: SaveMetadata = {},
 ): PersistedDraft | null {
-  const metadata: SaveMetadata = {};
   if (
     key === FIXTURE_HISTORY_STORAGE_KEY ||
     key === PREVIEW_FIXTURE_HISTORY_STORAGE_KEY
