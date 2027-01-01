@@ -34,7 +34,7 @@ reviewer_session() {
   (
     source "$SCRIPT_DIR/engine.sh"
     configure_agent reviewer review
-    node "$SCRIPT_DIR/usage.mjs" session "$1" "$2" "$(spacory_engine)" "$SPACORY_RESOLVED_MODEL"
+    node "$SCRIPT_DIR/usage.mjs" session "$1" "$2" "$(spacory_engine)" "$_AGENT_RESOLVED_MODEL"
   )
 }
 

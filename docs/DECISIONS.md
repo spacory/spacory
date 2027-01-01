@@ -221,11 +221,11 @@ requires `--force` to replace unrelated files/symlinks. It unlinks symlinks
 rather than overwriting their targets, refuses directories, and preflights both
 prompt destinations before installation.
 
-**Explicit provider, model, effort, and account selection.** Each `AGENT_*`
-runner setting resolves from role and mode to role to global. The defaults are
-Claude as the provider and the selected CLI's configured model and effort. The
-adapters translate the shared effort setting to each CLI's native option. Model
-names and supported effort levels depend on the provider and model. Codex
+**Explicit provider, model, effort, and account selection.** Provider and model
+resolve from role and mode to role to global. The defaults are Claude as the
+provider and the selected CLI's configured model and effort. `AGENT_EFFORT`
+applies across roles, with an optional `REVIEWER_EFFORT` override for review.
+Model names and supported effort levels depend on the provider and model. Codex
 requires an explicitly supplied, absolute, accessible `CODEX_HOME` directory
 from the calling environment. Account paths and credentials stay outside
 repository configuration. The adapter never

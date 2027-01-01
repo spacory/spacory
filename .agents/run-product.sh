@@ -43,7 +43,7 @@
 #   AGENT_PROVIDER          default: claude
 #   AGENT_MODEL             default: the selected CLI's configured model
 #   AGENT_EFFORT            default: the selected CLI's configured effort
-# Provider, model, and effort also support role and mode overrides. See README.md.
+# Provider and model also support role and mode overrides. See README.md.
 #
 # Note: for an unattended headless run to not stall, the GitHub commands the
 # agent uses must be permitted. This repo's .claude/settings.json allows git and

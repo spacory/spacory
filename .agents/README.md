@@ -185,7 +185,7 @@ MCP servers disabled. Codex also receives explicit model and effort settings
 through `--model` and `--effort`.
 
 See [Provider setup and configuration](#provider-setup-and-configuration) for
-provider, model, and effort precedence.
+runner settings.
 [Live CLI compatibility and permissions](#live-cli-compatibility-and-permissions)
 covers the existing permission limitations. Direct invocations inherit exported
 configuration; they do not source `.agents/.env`. The dispatcher already exports
@@ -230,36 +230,35 @@ Claude continues to use its existing CLI authentication configuration.
 
 Runner settings may be exported directly. The dispatcher already exports
 `.agents/.env` to its children. Direct runner invocations use the calling shell's
-exported settings. Provider, model, and effort resolve independently, from most
+exported settings. Provider and model resolve independently, from most
 specific to least specific.
 
-| Scope | Provider | Model | Effort |
-|---|---|---|---|
-| Role + mode | `AGENT_<ROLE>_<MODE>_PROVIDER` | `AGENT_<ROLE>_<MODE>_MODEL` | `AGENT_<ROLE>_<MODE>_EFFORT` |
-| Role | `AGENT_<ROLE>_PROVIDER` | `AGENT_<ROLE>_MODEL` | `AGENT_<ROLE>_EFFORT` |
-| Global | `AGENT_PROVIDER` | `AGENT_MODEL` | `AGENT_EFFORT` |
-| Default | `claude` | Selected CLI default | Selected CLI default |
+| Scope | Provider | Model |
+|---|---|---|
+| Role + mode | `AGENT_<ROLE>_<MODE>_PROVIDER` | `AGENT_<ROLE>_<MODE>_MODEL` |
+| Role | `AGENT_<ROLE>_PROVIDER` | `AGENT_<ROLE>_MODEL` |
+| Global | `AGENT_PROVIDER` | `AGENT_MODEL` |
+| Default | `claude` | Selected CLI default |
 
-Empty values fall through. Codex CLI 0.180.0 supports the effort flag. When
-mixing providers, use role or mode overrides for model names and effort levels
-specific to the selected CLI or model. The same effort level can have different
-performance and cost across models.
+Empty values fall through. When mixing providers, use role or mode overrides
+for model names specific to the selected CLI.
+
+`AGENT_EFFORT` sets the effort for every run. Set `REVIEWER_EFFORT` only when
+review should use a different level. With both unset, each CLI uses its own
+effort default. Supported levels depend on the selected model. Codex CLI
+0.180.0 supports the effort flag.
 
 Roles/modes are `PRODUCT` (`CYCLE`, `ACCEPTANCE`, `CLARIFY`, `TRIAGE`), `ENGINEER`
 (`IMPLEMENT`, `RESOLVE`, `RECONCILE`, `CLARIFY`), and `REVIEWER` (`REVIEW`). Review
 remains `.agents/run-engineer.sh review N` and posts the same **Engineer review**
-comment. Reviewer settings fall through to global settings and defaults.
+comment.
 
 For example (configuration only; these assignments launch nothing):
 
 ```bash
-export AGENT_PRODUCT_PROVIDER=claude
 export AGENT_ENGINEER_PROVIDER=codex
-export AGENT_REVIEWER_PROVIDER=claude
-export AGENT_PRODUCT_TRIAGE_MODEL=sonnet
-export AGENT_REVIEWER_MODEL=sonnet
 export AGENT_EFFORT=medium
-export AGENT_REVIEWER_REVIEW_EFFORT=high
+export REVIEWER_EFFORT=high
 # Export CODEX_HOME separately in the calling environment before using Codex.
 # Set AGENT_ENGINEER_MODEL to a model available to that account to override its default.
 ```

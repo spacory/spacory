@@ -286,7 +286,7 @@ test("Claude forwards custom permission modes and leaves model/effort unset by d
   ]);
 });
 
-test("provider, model, and effort resolve by mode, role, global settings, and defaults", () => {
+test("provider and model resolve by mode, role, global settings, and defaults", () => {
   const f = fixture();
   const global = {
     AGENT_PROVIDER: "codex",
@@ -297,17 +297,15 @@ test("provider, model, and effort resolve by mode, role, global settings, and de
     ...global,
     AGENT_PRODUCT_PROVIDER: "claude",
     AGENT_PRODUCT_MODEL: "role",
-    AGENT_PRODUCT_EFFORT: "medium",
   };
   const mode = {
     ...role,
     AGENT_PRODUCT_TRIAGE_PROVIDER: "codex",
     AGENT_PRODUCT_TRIAGE_MODEL: "mode",
-    AGENT_PRODUCT_TRIAGE_EFFORT: "high",
   };
   for (const [env, provider, model, effort] of [
-    [mode, "codex", "mode", "high"],
-    [{ ...role, AGENT_PRODUCT_TRIAGE_EFFORT: "" }, "claude", "role", "medium"],
+    [mode, "codex", "mode", "low"],
+    [role, "claude", "role", "low"],
     [global, "codex", "global", "low"],
     [{}, "claude", "", undefined],
   ]) {
@@ -329,24 +327,40 @@ test("provider, model, and effort resolve by mode, role, global settings, and de
   }
 });
 
-test("reviewer settings are independent of engineer settings", () => {
+test("Engineer and Reviewer share effort unless review overrides it", () => {
   const f = fixture();
-  const reviewer = launch(
-    f,
-    {
-      AGENT_ENGINEER_PROVIDER: "codex",
-      AGENT_ENGINEER_EFFORT: "high",
-      AGENT_REVIEWER_MODEL: "review-model",
-    },
-    "configure_agent reviewer review",
-  );
-  assert.deepEqual(reviewer.result.slice(0, 4), [
-    "claude",
-    "review-model",
-    "reviewer",
-    "review",
-  ]);
-  assert.ok(!f.calls()[0].args.includes("--effort"));
+  const settings = {
+    AGENT_ENGINEER_PROVIDER: "codex",
+    AGENT_REVIEWER_MODEL: "review-model",
+    AGENT_EFFORT: "medium",
+    REVIEWER_EFFORT: "high",
+  };
+  for (const mode of ["implement", "resolve", "reconcile"]) {
+    const r = launch(f, settings, `configure_agent engineer ${mode}`);
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.result.slice(0, 4), ["codex", "", "engineer", mode]);
+    const { args } = f.calls().at(-1);
+    assert.equal(args[args.indexOf("--effort") + 1], "medium");
+  }
+  for (const [override, effort] of [
+    ["high", "high"],
+    ["", "medium"],
+  ]) {
+    const r = launch(
+      f,
+      { ...settings, REVIEWER_EFFORT: override },
+      "configure_agent reviewer review",
+    );
+    assert.equal(r.status, 0, r.stderr);
+    assert.deepEqual(r.result.slice(0, 4), [
+      "claude",
+      "review-model",
+      "reviewer",
+      "review",
+    ]);
+    const { args } = f.calls().at(-1);
+    assert.equal(args[args.indexOf("--effort") + 1], effort);
+  }
 });
 
 for (const permission of ["acceptEdits", "bypassPermissions"]) {
@@ -444,7 +458,7 @@ for (const [resumed, source, settings] of [
       f,
       {
         AGENT_PROVIDER: "codex",
-        AGENT_REVIEWER_REVIEW_EFFORT: resumed ? "high" : "",
+        REVIEWER_EFFORT: resumed ? "high" : "",
         SPACORY_AGENT_RESUME_ID: resumed ? session : "",
         ...settings,
       },
