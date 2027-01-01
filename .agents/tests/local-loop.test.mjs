@@ -214,6 +214,7 @@ test("local approval uses the complete working tree and verifies the published c
 
 test("repeat blockers pause once the same behavior is blocked twice and resume with observable cases", (t) => {
   const f = fixture(t, [blocking, resolved, blocking, resolved, approve]);
+  f.put("initial-only", "initial addition\n");
   const start = f.start();
   assert.match(start.stderr, /Maintainer checkpoint required.*round-limit/);
   assert.equal(f.calls().length, 3);
@@ -234,6 +235,7 @@ test("repeat blockers pause once the same behavior is blocked twice and resume w
   assert.equal(finish.status, 0, finish.stderr);
   const calls = f.calls();
   assert.equal(calls.length, 5);
+  assert.match(calls[0].handoff.comparison.stat, /initial-only/);
   const { argv } = calls[3];
   assert.equal(argv[argv.indexOf("--model") + 1], "fixture-default");
   assert.equal(argv[argv.indexOf("--effort") + 1], "medium");
@@ -245,7 +247,15 @@ test("repeat blockers pause once the same behavior is blocked twice and resume w
   assert.deepEqual(calls[4].handoff.resolution.evidence.blocked, [
     "full suite: unavailable",
   ]);
-  assert.equal(calls[4].handoff.previousReview.target, calls[2].handoff.target);
+  const { comparison, previousReview, resolution } = calls[4].handoff;
+  assert.deepEqual(previousReview, {
+    target: calls[2].handoff.target,
+    findings: blocking.findings,
+  });
+  assert.equal(comparison.from, previousReview.target);
+  assert.match(comparison.stat, /tracked/);
+  assert.doesNotMatch(comparison.stat, /initial-only/);
+  assert.equal(resolution.target, calls[4].handoff.target);
   const state = f.state();
   assert.equal(state.reviewRounds, 3);
   assert.equal(state.resolveRounds, 2);
@@ -281,6 +291,7 @@ test("a maintainer decision resumes by reviewing a newer tree before any resolve
   assert.equal(f.state().resolveRounds, 1);
   assert.equal(f.calls().length, 4);
   assert.equal(f.calls()[3].handoff.checkpoints.length, 1);
+  assert.equal(f.calls()[3].handoff.resolution, undefined);
 });
 
 for (const [label, invalid, diagnostic] of [

@@ -116,13 +116,24 @@ the existing merge gates.
 
 ### Pilot comparison
 
-Pair trials from the same baseline, issue brief, and starting candidate.
-Use the same explicit model IDs, `AGENT_EFFORT`, and any `REVIEWER_EFFORT`
-override in both arms. For the existing PR workflow set
-`SPACORY_AGENT_PILOT_MEASUREMENT=1` and enable `SPACORY_AGENT_USAGE_LOG` on
-the runner. Compare from the first review through Engineer approval and
-record the subsequent independent review findings on the approved commit.
-Record wall time including checkpoints alongside elapsed session time.
+Both paths give re-review a bounded diff stat and prior findings. The local
+path attaches verification from the exact target tree. The PR path can reuse
+green CI on the pinned head. Reviewers expand the diff or run focused checks
+when the supplied evidence leaves a material question open.
+
+Pair trials from the same baseline, issue brief, starting candidate, model IDs,
+`AGENT_EFFORT`, and any `REVIEWER_EFFORT` override. For PR runs set
+`SPACORY_AGENT_PILOT_MEASUREMENT=1`, enable `SPACORY_AGENT_USAGE_LOG`, and set
+`SPACORY_REVIEWER_RESUME=0` so both arms use fresh sessions. Use a fresh log for
+each arm. Give GitHub the starting candidate in the webhook arm and the
+locally approved candidate in the local arm.
+
+Start the clock when the maintainer begins the handoff of the starting candidate.
+End at independent Engineer approval and green CI on the same commit. In the
+local arm, add the local usage log and the usage for independent review and any
+subsequent fixes on GitHub. Include queue time, local checkpoints, and publishing
+in wall time. Compare token use first, elapsed time second, and maintainer actions
+third.
 
 | Measure | Evidence |
 |---|---|
@@ -130,6 +141,7 @@ Record wall time including checkpoints alongside elapsed session time.
 | Consequential findings after push | Independent review of the approved commit, with the reviewed SHA |
 | Elapsed time | Start and approval timestamps, plus per-session elapsed seconds in the usage log |
 | Model requests and cumulative, cached, uncached input and output | Usage log counts across review and resolve sessions. Request counts represent distinct request IDs exposed by the CLI. Keep model turns separate. |
+| Maintainer actions | Record invocations, checkpoint decisions, publishing, and manual recovery actions |
 | Model and reasoning effort | Provider-reported `actualModel` and explicit `reasoningEffort` per session. Mark unavailable values as unknown. |
 
 The paired scripted replay produced three reviews and two resolves on both

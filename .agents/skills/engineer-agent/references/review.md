@@ -17,6 +17,8 @@ without publishing a verdict for it.
 
 ### Step 1 — Read the PR and its spec
 
+For an initial review, read the PR, its linked issue, and their discussion.
+
 ```bash
 gh pr view <PR_NUMBER> --comments        # description, discussion, the "Closes #N" link
 # Use the local Git diff for the runner's pinned revision.
@@ -26,14 +28,17 @@ gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments \
   --jq '.[] | "\(.path):\(.line // .original_line) — \(.user.login): \(.body)"'
 ```
 
-Read the source files you need for context. Use existing CI results for routine
-checks when they cover the reviewed revision. You may check out the pinned commit
-and run focused tests to verify a claim. This mode makes no commits or pushes.
+For a re-review, start with the supplied diff stat, prior findings, and pinned
+comparison range. Inspect the relevant hunks, callers, and tests for each open
+finding and for regressions in the changes. Check for changes to the spec or PR
+body and address open discussion, including inline feedback. Fetch the relevant
+comments and any older context needed to interpret them. Widen the review when
+the spec changes. If no comparable previous revision is available, use the
+full pinned diff.
 
-When a previous revision and review are supplied, focus on the changes since the
-previous head, its open findings, and regressions introduced by the fix. Compare
-the full PR when the previous revision cannot be inspected or the change in base
-makes the delta unreliable.
+Reuse resolver or CI verification for routine checks when it covers the target
+revision. Inspect more context or run focused tests when the evidence leaves a
+material question open. You may check out the pinned commit to verify a claim.
 
 ### Step 2 — Judge correctness and convention adherence
 

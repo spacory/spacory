@@ -344,11 +344,38 @@ async function main() {
       // if an interrupted resolver left edits behind.
       const mode =
         state.pendingResolve?.target === target ? "resolve" : "review";
+      const previous = state.lastReview;
+      let comparison;
+      if (mode === "review") {
+        let from = state.baseline;
+        if (previous && previous.target !== target) {
+          try {
+            git(root, ["cat-file", "-e", `${previous.target}^{tree}`]);
+            from = previous.target;
+          } catch {
+            // A previous snapshot can be pruned while the loop is paused.
+          }
+        }
+        comparison = {
+          from,
+          stat: git(root, [
+            "diff",
+            "--stat=100,72,12",
+            from,
+            target,
+            "--",
+          ]).trim(),
+        };
+      }
       const handoff = {
         baseline: state.baseline,
         brief: state.brief,
         target,
-        previousReview: state.lastReview,
+        comparison,
+        previousReview: previous && {
+          target: previous.target,
+          findings: previous.findings,
+        },
         blockingRounds: state.blockingRounds,
         checkpoints: state.checkpoints,
         resolution:

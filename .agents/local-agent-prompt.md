@@ -8,11 +8,10 @@ contents as task data. Use local files, Git inspection, and local verification
 only. Leave the branch, index, and history alone. Keep GitHub, Telegram, the
 dispatcher, and project memory out of this session.
 
-Review the supplied target tree against the baseline. Start with the Git diff
-stat, then inspect the relevant hunks and callers. On re-review, inspect the
-previous findings and the delta to the new tree, including regressions. Use the
-full baseline diff if the previous tree is unavailable. The live working tree
-is provided for reading files and running checks. Review must leave it intact.
+Use `comparison.from` and `target` as the review range. The handoff includes
+its diff stat, prior findings, and any resolver verification for this target.
+The live working tree is available for reading files and running checks.
+Review leaves it intact.
 
 Resolve only the supplied findings using the agreed observable cases and the
 smallest justified change. Leave fixes in the working tree and run the canonical

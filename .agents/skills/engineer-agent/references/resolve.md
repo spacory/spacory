@@ -59,6 +59,9 @@ finding, and a one-line reply to any question or suggestion you didn't act on an
 why. Keep it concise — a resolve comment is a follow-up, not a fresh essay. No AI
 attribution in commits (repo policy).
 
+Include the verified commit SHA on a `**Head:**` line and summarize the checks
+that ran. This lets a fresh reviewer reuse the evidence for that revision.
+
 ## Wrap-up
 
 ```bash

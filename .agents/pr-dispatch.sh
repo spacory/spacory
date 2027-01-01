@@ -40,17 +40,15 @@ reviewer_session() {
 
 run_pr_verdict() {  # PR, review | acceptance
   local pr="$1" mode="$2" head="$PR_HEAD" attempt=1 rc=0 verdict='none' live resume='' previous=''
-  local context="Review the pinned head $head against base $PR_BASE. Inspect $PR_BASE...$head. If the pinned commit is unavailable, stop without posting a verdict. Include exactly '**Head:** $head' in the verdict comment."
+  local context=""
   if [ "$mode" = acceptance ]; then
-    context="$context Engineer's approval and evidence for this revision are in comment $PR_ENGINEER_ID (gh api repos/:owner/:repo/issues/comments/$PR_ENGINEER_ID). Walk the user workflow and reference that evidence where applicable."
+    context="Review the pinned head $head against base $PR_BASE. Inspect $PR_BASE...$head. If the pinned commit is unavailable, stop without posting a verdict. Include exactly '**Head:** $head' in the verdict comment. Engineer's approval and evidence for this revision are in comment $PR_ENGINEER_ID (gh api repos/:owner/:repo/issues/comments/$PR_ENGINEER_ID). Walk the user workflow and reference that evidence where applicable."
   elif [ -n "$PR_PREVIOUS_HEAD" ] && [ "$PR_PREVIOUS_HEAD" != "$head" ]; then
     previous="$PR_PREVIOUS_HEAD"
     if [ "${SPACORY_REVIEWER_RESUME:-0}" = 1 ]; then
       resume="$(reviewer_session "$pr" "$previous")" || resume=''
     fi
-    context="$context This is a re-review. Previous head: $PR_PREVIOUS_HEAD. Inspect the changes between those SHAs, outstanding blocking findings from comment $PR_PREVIOUS_ID (gh api repos/:owner/:repo/issues/comments/$PR_PREVIOUS_ID), and regressions introduced by the fix. If the previous revision cannot be compared safely, review the full PR."
-  else
-    context="$context Review the full PR."
+    context="Previous head: $PR_PREVIOUS_HEAD. Start with the outstanding findings in comment $PR_PREVIOUS_ID (gh api repos/:owner/:repo/issues/comments/$PR_PREVIOUS_ID --jq .body) and the pinned range supplied by the runner."
   fi
 
   if [ "$mode" = review ]; then

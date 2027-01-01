@@ -144,7 +144,26 @@ fi
 
 if [ "$MODE" = review ]; then
   prepare_spacory_review_revision "$REPO_ROOT" "$NUM" || exit 1
-  EXTRA="Inspect the fetched diff $SPACORY_AGENT_BASE...$SPACORY_AGENT_HEAD. Include exactly '**Head:** $SPACORY_AGENT_HEAD' in the verdict. $EXTRA"
+  range="$SPACORY_AGENT_BASE...$SPACORY_AGENT_HEAD"
+  previous="${SPACORY_AGENT_PREVIOUS_HEAD:-}"
+  if [[ "$previous" =~ ^[0-9a-f]{40}$ ]] && [ "$previous" != "$SPACORY_AGENT_HEAD" ] &&
+     git -C "$REPO_ROOT" merge-base --is-ancestor "$previous" "$SPACORY_AGENT_HEAD" 2>/dev/null &&
+     previous_base="$(git -C "$REPO_ROOT" merge-base "$SPACORY_AGENT_BASE" "$previous")" &&
+     head_base="$(git -C "$REPO_ROOT" merge-base "$SPACORY_AGENT_BASE" "$SPACORY_AGENT_HEAD")" &&
+     [ -n "$head_base" ] && [ "$previous_base" = "$head_base" ]; then
+    range="$previous..$SPACORY_AGENT_HEAD"
+  fi
+  stat="$(git -C "$REPO_ROOT" diff --stat=100,72,12 "$range" --)" || exit 1
+  evidence=""
+  if [ -n "$previous" ] &&
+     node "$SCRIPT_DIR/pr-state.mjs" ci-green "$NUM" "$SPACORY_AGENT_HEAD" 2>/dev/null; then
+    evidence="$SPACORY_AGENT_HEAD has passing GitHub CI and checks. Reuse that evidence for routine verification."
+  fi
+  EXTRA="Pinned review range: $range. Base: $SPACORY_AGENT_BASE. Include exactly '**Head:** $SPACORY_AGENT_HEAD' in the verdict.
+Diff stat:
+$stat
+$evidence
+$EXTRA"
 fi
 
 PERMISSION_MODE="${CLAUDE_PERMISSION_MODE:-acceptEdits}"
