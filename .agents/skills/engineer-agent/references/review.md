@@ -77,10 +77,16 @@ After finding a blocker, finish reviewing the affected behavior before posting a
 verdict. Report all blockers you can verify on the revision under review in one
 review comment.
 
-State material verification gaps in the review. Give each blocker a concrete
-sequence and its observable effect. If a blocker was first raised in a re-review,
-compare with the previous head and say when it was introduced if you can
-establish it.
+Block on an unmet agreed requirement or a material regression in any feature
+Spacory provides. Name the affected requirement or feature, describe a supported
+scenario and its observable impact, and verify that the existing code leaves the
+problem unresolved. Use a focused reproduction when the code trace leaves
+doubt. State material verification gaps. If a blocker first appears in a
+re-review, say when it was introduced if you can establish it.
+
+On re-review of a challenged revision, answer Engineer's evidence directly.
+Withdraw the finding if the evidence addresses it, or explain what supported
+scenario still fails. Refer any remaining disagreement to the maintainer.
 
 ### Step 3 — Post one review comment
 

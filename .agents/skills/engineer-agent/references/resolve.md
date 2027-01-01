@@ -18,13 +18,19 @@ gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments \
   --jq '.[] | "\(.path):\(.line // .original_line) — \(.user.login): \(.body)"'
 ```
 
-Treat **blocking** findings as required; address actionable nits if cheap and in
-scope. If a comment is ambiguous or you believe it is wrong, **reply on the PR and
-stop** rather than guessing — same rule as implement mode: ask, don't guess.
+Address confirmed blockers and actionable nits that are cheap and in scope.
+If feedback is ambiguous, ask for clarification on the PR and stop.
 
 ```bash
 gh pr comment <PR_NUMBER> --body "❓ Before I resolve: <specific question about a comment>"
 ```
+
+You may challenge a blocker once on the same revision. Quote the finding,
+name the revision, and give concrete evidence for your objection. Leave the
+revision intact and stop so a maintainer can
+[request a fresh review](../../../../docs/AUTOMATION.md#maintainer-requests).
+If Reviewer upholds the finding and you still disagree, ask the maintainer
+to decide before editing.
 
 ### Step 2 — Check out the branch and make minimal fixes
 

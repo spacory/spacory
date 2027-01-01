@@ -39,4 +39,5 @@ Return one JSON object as the entire final answer, with these fields:
   verification gaps with the verdict and never approve a known blocker.
 
 A scope question may include findings in a review. A resolver that needs a
-decision leaves the working tree as it received it.
+decision leaves the working tree as it received it. To challenge a blocker,
+use `needs-maintainer` and give the finding and your evidence in `reason`.
