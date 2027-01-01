@@ -14,9 +14,8 @@ function historyKey(): string {
 }
 
 type PersistedDraft = { history: History; text: string };
-type SaveResult =
-  | { status: "saved" | "stale"; draft: PersistedDraft }
-  | { status: "failed" };
+type DraftWrite = { status: "saved" | "stale"; draft: PersistedDraft };
+type SaveResult = DraftWrite | { status: "failed" };
 
 function patchStack(value: unknown): Operation[][] {
   return Array.isArray(value) && value.every(Array.isArray)
@@ -65,15 +64,11 @@ export function savePersistedHistory(
   savedText: string | null,
 ): SaveResult {
   try {
-    const storage = localStorage;
-    const key = historyKey();
-    const text = storage.getItem(key);
-    if (text && text !== savedText) {
-      const draft = parseDraft(text);
-      if (draft) return { status: "stale", draft };
-    }
-    const draft = writeHistory(storage, key, history);
-    return draft ? { status: "saved", draft } : { status: "failed" };
+    return (
+      writeHistory(localStorage, historyKey(), history, savedText) ?? {
+        status: "failed",
+      }
+    );
   } catch {
     return { status: "failed" };
   }
@@ -83,12 +78,20 @@ function writeHistory(
   storage: Storage,
   key: string,
   history: History,
-): PersistedDraft | null {
-  const write = (candidate: History): PersistedDraft | null => {
+  savedText: string | null,
+): DraftWrite | null {
+  let expectedText = savedText;
+  const write = (candidate: History): DraftWrite | null => {
     try {
       const text = JSON.stringify(candidate);
+      const current = storage.getItem(key);
+      if (current && current !== expectedText) {
+        const draft = parseDraft(current);
+        if (draft) return { status: "stale", draft };
+      }
       storage.setItem(key, text);
-      return { history: candidate, text };
+      expectedText = text;
+      return { status: "saved", draft: { history: candidate, text } };
     } catch {
       return null;
     }
@@ -108,7 +111,7 @@ function writeHistory(
   const fitSuffix = (
     candidate: History,
     stack: "past" | "future",
-    saved: PersistedDraft | null = null,
+    saved: DraftWrite | null = null,
   ) => {
     const steps = candidate[stack];
     let low = saved ? 1 : 0;
@@ -119,6 +122,7 @@ function writeHistory(
         ...candidate,
         [stack]: steps.slice(steps.length - count),
       });
+      if (attempt?.status === "stale") return attempt;
       if (attempt) {
         saved = attempt;
         low = count + 1;
@@ -132,11 +136,10 @@ function writeHistory(
   if (!history.future.length) return fitSuffix(history, "past");
   const undoOnly = { ...history, future: [] };
   const withUndo = write(undoOnly) ?? fitSuffix(undoOnly, "past");
-  if (!withUndo) return null;
-  const withRedo = { ...withUndo.history, future: history.future };
+  if (withUndo?.status !== "saved") return withUndo;
+  const withRedo = { ...withUndo.draft.history, future: history.future };
   return (
-    (withUndo.history.past.length < history.past.length
-      ? write(withRedo)
-      : null) ?? fitSuffix(withRedo, "future", withUndo)
+    (withRedo.past.length < history.past.length ? write(withRedo) : null) ??
+    fitSuffix(withRedo, "future", withUndo)
   );
 }

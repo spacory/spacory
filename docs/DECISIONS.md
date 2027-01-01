@@ -11,7 +11,9 @@ The pre-production editor starts with fresh, versioned storage keys for live
 and preview drafts. This removes the need to migrate earlier browser saves
 or coordinate storage with older builds. JSON remains the way to carry plans
 between versions or builds. Each write updates the active record in place,
-with recent Undo taking priority over Redo when quota is tight.
+with recent Undo taking priority over Redo when quota is tight. Each quota
+retry checks for a newer draft, using the last successful write in the same
+save as its baseline once a trimmed record fits.
 
 ## Render open passages from the host wall thickness
 

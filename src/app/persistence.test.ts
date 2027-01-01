@@ -394,6 +394,41 @@ describe("graceful degradation", () => {
     expect(loadPersistedHistory()).toBeNull();
   });
 
+  it.each([
+    { when: "the full write hits quota", afterTrim: false },
+    { when: "a trimmed write succeeds", afterTrim: true },
+  ])("preserves a newer tab's save after $when", ({ afterTrim }) => {
+    const storage = makeStorage();
+    vi.stubGlobal("localStorage", storage);
+    const original = [200, 300, 400].reduce(
+      (history, x) => commit(history, planNamed("Original", x)),
+      createHistory(planNamed("Original", 100)),
+    );
+    savePersistedHistory(original, null);
+    const loaded = loadPersistedDraft()!;
+    const next = undo(undo(loaded.history));
+    const newer = commit(loaded.history, planNamed("Second tab", 500));
+    const newerText = JSON.stringify(newer);
+    const setItem = storage.setItem;
+    const write = vi
+      .spyOn(storage, "setItem")
+      .mockImplementation((key, value) => {
+        if (write.mock.calls.length === 1) {
+          if (!afterTrim) setItem(key, newerText);
+          throw new DOMException("Full", "QuotaExceededError");
+        }
+        setItem(key, value);
+        if (afterTrim && write.mock.calls.length === 2) setItem(key, newerText);
+      });
+
+    expect(savePersistedHistory(next, loaded.text)).toEqual({
+      status: "stale",
+      draft: { history: newer, text: newerText },
+    });
+    expect(storage.getItem(HISTORY_STORAGE_KEY)).toBe(newerText);
+    expect(write).toHaveBeenCalledTimes(afterTrim ? 2 : 1);
+  });
+
   it("keeps the most recent Undo patches that fit after a replacement", () => {
     const original = [100, 200, 300, 400].reduce(
       (history, x) => commit(history, planNamed("Resized", x)),
