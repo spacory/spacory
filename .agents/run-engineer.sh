@@ -44,10 +44,11 @@
 #   CLAUDE_PERMISSION_MODE   default: acceptEdits
 #                            (use "bypassPermissions" for fully unattended runs)
 #   AGENT_PROVIDER          default: claude
-#   AGENT_MODEL             default: the selected CLI's configured model
-#   AGENT_EFFORT            default: the selected CLI's configured effort
+#   AGENT_MODEL             optional model override
+#   AGENT_EFFORT            optional shared effort override
 #   REVIEWER_EFFORT         overrides AGENT_EFFORT for review
 # Provider and model also support role and mode overrides. See README.md.
+# A resumed Codex review can inherit its saved model and effort.
 #
 # Note: for an unattended headless run to not stall, the commands the agent uses
 # must be permitted. This repo's .claude/settings.json allows git, npm, `gh pr`

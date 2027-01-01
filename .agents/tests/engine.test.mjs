@@ -434,6 +434,29 @@ for (const permission of ["acceptEdits", "bypassPermissions"]) {
   });
 }
 
+test("clearing effort overrides omits the Codex effort flag on resume", () => {
+  const f = fixture();
+  const session = "951bd111-72e7-489f-a22d-2dcb6bff6cc1";
+  const r = f.run(
+    `configure_agent reviewer review
+launch_agent '/engineer-agent review 14' "$2" acceptEdits
+unset AGENT_EFFORT REVIEWER_EFFORT
+SPACORY_AGENT_RESUME_ID="$3"
+launch_agent '/engineer-agent review 14' "$2" acceptEdits`,
+    {
+      AGENT_PROVIDER: "codex",
+      AGENT_EFFORT: "low",
+      REVIEWER_EFFORT: "high",
+    },
+    [f.shim, session],
+  );
+  assert.equal(r.status, 0, r.stderr);
+  const [fresh, resumed] = f.calls();
+  assert.equal(fresh.args[fresh.args.indexOf("--effort") + 1], "high");
+  assert.equal(resumed.args[resumed.args.indexOf("resume") + 1], session);
+  assert.ok(!resumed.args.includes("--effort"));
+});
+
 for (const [resumed, source, settings] of [
   [
     false,

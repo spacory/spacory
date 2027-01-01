@@ -83,6 +83,7 @@ _launch_codex() {
   args+=( "${cli_settings[@]}" "${shell_overrides[@]}" )
   [ -z "${SPACORY_AGENT_USAGE_LOG:-}" ] || args+=( --json )
   [ -z "${_AGENT_RESOLVED_MODEL:-}" ] || args+=( -m "$_AGENT_RESOLVED_MODEL" )
+  # With no override, Codex uses the saved effort when resuming a session.
   [ -z "${_AGENT_RESOLVED_EFFORT:-}" ] || args+=( --effort "$_AGENT_RESOLVED_EFFORT" )
   [ -n "$resume" ] || args+=( "${permissions[@]}" )
 

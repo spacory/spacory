@@ -238,15 +238,17 @@ specific to least specific.
 | Role + mode | `AGENT_<ROLE>_<MODE>_PROVIDER` | `AGENT_<ROLE>_<MODE>_MODEL` |
 | Role | `AGENT_<ROLE>_PROVIDER` | `AGENT_<ROLE>_MODEL` |
 | Global | `AGENT_PROVIDER` | `AGENT_MODEL` |
-| Default | `claude` | Selected CLI default |
+| Default | `claude` | Selected by the CLI |
 
 Empty values fall through. When mixing providers, use role or mode overrides
 for model names specific to the selected CLI.
 
-`AGENT_EFFORT` sets the effort for every run. Set `REVIEWER_EFFORT` only when
-review should use a different level. With both unset, each CLI uses its own
-effort default. Supported levels depend on the selected model. Codex CLI
-0.180.0 supports the effort flag.
+`AGENT_EFFORT` sets the shared effort. `REVIEWER_EFFORT` overrides it for review.
+With both unset, a fresh run uses the CLI's default effort. A resumed Codex
+review keeps the session's saved effort when present. Set either effort setting
+to override the saved level, or start a fresh review to use the current CLI
+default. Supported levels depend on the selected model. Codex CLI 0.180.0
+supports the effort flag.
 
 Roles/modes are `PRODUCT` (`CYCLE`, `ACCEPTANCE`, `CLARIFY`, `TRIAGE`), `ENGINEER`
 (`IMPLEMENT`, `RESOLVE`, `RECONCILE`, `CLARIFY`), and `REVIEWER` (`REVIEW`). Review

@@ -222,9 +222,10 @@ rather than overwriting their targets, refuses directories, and preflights both
 prompt destinations before installation.
 
 **Explicit provider, model, effort, and account selection.** Provider and model
-resolve from role and mode to role to global. The defaults are Claude as the
-provider and the selected CLI's configured model and effort. `AGENT_EFFORT`
-applies across roles, with an optional `REVIEWER_EFFORT` override for review.
+resolve from role and mode to role to global. Claude is the default provider.
+The selected CLI supplies the model and effort when unset, which can include
+saved settings for a resumed Codex review. `AGENT_EFFORT` applies across roles,
+with an optional `REVIEWER_EFFORT` override for review.
 Model names and supported effort levels depend on the provider and model. Codex
 requires an explicitly supplied, absolute, accessible `CODEX_HOME` directory
 from the calling environment. Account paths and credentials stay outside
