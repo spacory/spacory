@@ -81,7 +81,7 @@ Do **not** add AI/Claude attribution to commits or PRs:
   checkout's GitHub `origin` before launching a model.
   The `.agents/*-prompt.md` files are thin shims over them, so the
   same contract works headlessly and in an interactive `/product-agent` chat.
-  The runners are **engine-pluggable** via `SPACORY_AGENT_ENGINE` (`claude` |
+  The runners select either CLI via `AGENT_PROVIDER` (`claude` |
   `codex`) — the CLI-specific launch is factored into `.agents/engine.sh`, and
   Codex reads `AGENTS.md` (a pointer to this file). See `.agents/README.md`.
 - `.agents/dispatch.sh` advances the agent loop after each verified result.

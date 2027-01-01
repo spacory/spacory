@@ -50,7 +50,8 @@ that mode per run.
 Use a checkout containing the candidate edits, a local Markdown issue brief
 with observable acceptance criteria, and a baseline commit in the current
 branch's history. Put the brief and checkpoint files outside the checkout.
-Use the provider and model settings below. Local sessions use the review and
+Export the shared provider, model, and effort settings from the section below
+in the calling shell. Local sessions use the review and
 resolve contracts and the selected provider's normal account. The local
 runner uses Git and a local handoff for coordination.
 
@@ -116,8 +117,8 @@ the existing merge gates.
 ### Pilot comparison
 
 Pair trials from the same baseline, issue brief, and starting candidate.
-Use the same explicit model IDs and effort settings. Set `CLAUDE_EFFORT` for
-Claude or `CODEX_REASONING_EFFORT` for Codex. For the existing PR workflow set
+Use the same explicit model IDs, `AGENT_EFFORT`, and any `REVIEWER_EFFORT`
+override in both arms. For the existing PR workflow set
 `SPACORY_AGENT_PILOT_MEASUREMENT=1` and enable `SPACORY_AGENT_USAGE_LOG` on
 the runner. Compare from the first review through Engineer approval and
 record the subsequent independent review findings on the approved commit.
@@ -276,10 +277,12 @@ validated Markdown to the task, which retains the
 `--append-system-prompt-file`, and
 `--permission-mode`, plus optional `--model` and `--effort`. It loads no configured
 MCP servers. For Codex, the adapter passes the role shim, validated canonical
-contracts, and task directly to `codex exec` with apps, plugins, and configured MCP servers disabled.
+contracts, and task directly to `codex exec` with apps, plugins, and configured
+MCP servers disabled. Codex also receives explicit model and effort settings
+through `--model` and `--effort`.
 
 See [Provider setup and configuration](#provider-setup-and-configuration) for
-provider/model precedence.
+runner settings.
 [Live CLI compatibility and permissions](#live-cli-compatibility-and-permissions)
 covers the existing permission limitations. Direct invocations inherit exported
 configuration; they do not source `.agents/.env`. The dispatcher already exports
@@ -322,38 +325,41 @@ or chooses a different account. A directory's existence does not prove that its
 account is authenticated: failed CLI diagnostics are classified after execution.
 Claude continues to use its existing CLI authentication configuration.
 
-Provider/model settings may be exported directly. The dispatcher already exports
-`.agents/.env` to its children; direct runner invocations do **not** source it.
-Provider and model resolve independently, from most specific to least specific:
+Runner settings may be exported directly. The dispatcher already exports
+`.agents/.env` to its children. Direct runner invocations use the calling shell's
+exported settings. Provider and model resolve independently, from most
+specific to least specific.
 
 | Scope | Provider | Model |
 |---|---|---|
-| Role + mode | `SPACORY_<ROLE>_<MODE>_PROVIDER` | `SPACORY_<ROLE>_<MODE>_MODEL` |
-| Role | `SPACORY_<ROLE>_PROVIDER` | `SPACORY_<ROLE>_MODEL` |
-| Global | `SPACORY_AGENT_PROVIDER` | `SPACORY_AGENT_MODEL` |
-| Legacy fallback | `SPACORY_AGENT_ENGINE`, then `claude` | `CLAUDE_MODEL` or `CODEX_MODEL`, then CLI default |
+| Role + mode | `AGENT_<ROLE>_<MODE>_PROVIDER` | `AGENT_<ROLE>_<MODE>_MODEL` |
+| Role | `AGENT_<ROLE>_PROVIDER` | `AGENT_<ROLE>_MODEL` |
+| Global | `AGENT_PROVIDER` | `AGENT_MODEL` |
+| Default | `claude` | Selected by the CLI |
 
-Empty values fall through. Model names are provider-specific: when mixing
-providers, use role/mode models or provider-specific legacy defaults rather than
-sharing a global model name. There is no automatic provider fallback on failure.
-`CLAUDE_EFFORT` remains Claude-only and is passed unchanged.
+Empty values fall through. When mixing providers, use role or mode overrides
+for model names specific to the selected CLI.
+
+`AGENT_EFFORT` sets the shared effort. `REVIEWER_EFFORT` overrides it for review.
+With both unset, a fresh run uses the CLI's default effort. A resumed Codex
+review keeps the session's saved effort when present. Set either effort setting
+to override the saved level, or start a fresh review to use the current CLI
+default. Supported levels depend on the selected model. Codex CLI 0.180.0
+supports the effort flag.
 
 Roles/modes are `PRODUCT` (`CYCLE`, `ACCEPTANCE`, `CLARIFY`, `TRIAGE`), `ENGINEER`
 (`IMPLEMENT`, `RESOLVE`, `RECONCILE`, `CLARIFY`), and `REVIEWER` (`REVIEW`). Review
 remains `.agents/run-engineer.sh review N` and posts the same **Engineer review**
-comment. Reviewer settings are independent of Engineer settings; when absent,
-they fall through to global/legacy settings.
+comment.
 
 For example (configuration only; these assignments launch nothing):
 
 ```bash
-export SPACORY_PRODUCT_PROVIDER=claude
-export SPACORY_ENGINEER_PROVIDER=codex
-export SPACORY_REVIEWER_PROVIDER=claude
-export SPACORY_PRODUCT_TRIAGE_MODEL=sonnet
-export SPACORY_REVIEWER_MODEL=sonnet
+export AGENT_ENGINEER_PROVIDER=codex
+export AGENT_EFFORT=medium
+export REVIEWER_EFFORT=high
 # Export CODEX_HOME separately in the calling environment before using Codex.
-# Set CODEX_MODEL or SPACORY_ENGINEER_MODEL to a model available to that account.
+# Set AGENT_ENGINEER_MODEL to a model available to that account to override its default.
 ```
 
 ### Codex permission profiles

@@ -43,12 +43,12 @@
 # Env overrides:
 #   CLAUDE_PERMISSION_MODE   default: acceptEdits
 #                            (use "bypassPermissions" for fully unattended runs)
-#   CLAUDE_MODEL             default: the session default model. Set in
-#                            .agents/.env to pin (dispatch.sh sources it); this
-#                            repo defaults to "sonnet".
-#   CLAUDE_EFFORT            default: the CLI's default effort. Set in
-#                            .agents/.env to pin a reasoning-effort level (e.g.
-#                            "medium"); passed through as `--effort`.
+#   AGENT_PROVIDER          default: claude
+#   AGENT_MODEL             optional model override
+#   AGENT_EFFORT            optional shared effort override
+#   REVIEWER_EFFORT         overrides AGENT_EFFORT for review
+# Provider and model also support role and mode overrides. See README.md.
+# A resumed Codex review can inherit its saved model and effort.
 #
 # Note: for an unattended headless run to not stall, the commands the agent uses
 # must be permitted. This repo's .claude/settings.json allows git, npm, `gh pr`
@@ -62,7 +62,7 @@ REPO_ROOT="${SPACORY_AGENT_WORKTREE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 PROMPT="$SCRIPT_DIR/engineer-agent-prompt.md"
 
 # The Claude/Codex coupling lives entirely in the engine adapter; pick the CLI
-# with SPACORY_AGENT_ENGINE (default: claude). See engine.sh.
+# with AGENT_PROVIDER (default: claude). See engine.sh.
 source "$SCRIPT_DIR/engine.sh"
 [ -f "$PROMPT" ] || { echo "error: missing prompt file: $PROMPT" >&2; exit 1; }
 

@@ -59,7 +59,7 @@ export function providerResult(provider, raw, configuredModel = null) {
   };
 }
 
-function pilotMeasurement(provider, raw, data, env) {
+function pilotMeasurement(raw, data, local, effort) {
   const events = jsonLines(raw);
   const init = events.find(
     ({ type, subtype }) => type === "system" && subtype === "init",
@@ -71,17 +71,14 @@ function pilotMeasurement(provider, raw, data, env) {
     events.map(({ requestId }) => requestId).filter(Boolean),
   );
   return {
-    local: env.SPACORY_AGENT_LOCAL === "1",
+    local,
     actualModel:
       init?.model ??
       Object.keys(result?.modelUsage ?? {})[0] ??
       turn?.model ??
       thread?.model ??
       null,
-    reasoningEffort:
-      (provider === "claude"
-        ? env.CLAUDE_EFFORT
-        : env.CODEX_REASONING_EFFORT) || null,
+    reasoningEffort: effort || null,
     modelRequests: requestIds.size || null,
     modelTurns: numberOrNull(result?.num_turns),
     uncachedInput:
@@ -327,12 +324,13 @@ function main([command, first, ...args], env) {
     const [head, at = new Date().toISOString()] = args;
     append(file, { event: "accepted", pr: Number(first), head, at });
   } else if (command === "run") {
-    const [model, role, mode, elapsed, exit] = args;
+    const [model, role, mode, elapsed, exit, effort] = args;
     const configuredModel = model || null;
     const elapsedSeconds = Number(elapsed);
     const raw = readFileSync(0, "utf8");
     const { message, ...data } = providerResult(first, raw, configuredModel);
     const ended = Date.now();
+    const local = env.SPACORY_AGENT_LOCAL === "1";
     if (message) console.log(message);
     else if (raw.trim() && !jsonLines(raw).length) process.stdout.write(raw);
     append(file, {
@@ -350,9 +348,8 @@ function main([command, first, ...args], env) {
       previousHead: env.SPACORY_AGENT_PREVIOUS_HEAD || null,
       resumed: Boolean(env.SPACORY_AGENT_RESUME_ID),
       ...data,
-      ...(env.SPACORY_AGENT_LOCAL === "1" ||
-      env.SPACORY_AGENT_PILOT_MEASUREMENT === "1"
-        ? pilotMeasurement(first, raw, data, env)
+      ...(local || env.SPACORY_AGENT_PILOT_MEASUREMENT === "1"
+        ? pilotMeasurement(raw, data, local, effort)
         : {}),
     });
   } else throw new Error("Unknown usage command");

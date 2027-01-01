@@ -98,10 +98,13 @@ function fixture(t, queue, cap = 5) {
       encoding: "utf8",
       env: {
         PATH: `${bin}${path.delimiter}${process.env.PATH}`,
-        SPACORY_AGENT_PROVIDER: "claude",
+        AGENT_PROVIDER: "claude",
+        AGENT_MODEL: "fixture-default",
+        AGENT_REVIEWER_REVIEW_MODEL: "fixture-reviewer",
+        AGENT_EFFORT: "medium",
+        REVIEWER_EFFORT: "high",
         SPACORY_AGENT_RESUME_ID: "not-a-fresh-session",
         SPACORY_MAX_ROUNDS: String(cap),
-        CLAUDE_EFFORT: "medium",
         TEST_QUEUE: responses,
         TEST_CALLS: calls,
         TEST_REMOTE: remoteCalls,
@@ -160,6 +163,8 @@ test("local approval uses the complete working tree and verifies the published c
   assert.ok(call.localContract);
   assert.equal(call.notifyContract, false);
   assert.ok(!call.argv.includes("--resume"));
+  assert.equal(call.argv[call.argv.indexOf("--model") + 1], "fixture-reviewer");
+  assert.equal(call.argv[call.argv.indexOf("--effort") + 1], "high");
   f.checkRemote();
   assert.equal(f.run("check").status, 0);
   assert.match(
@@ -196,9 +201,10 @@ test("local approval uses the complete working tree and verifies the published c
     readFileSync(path.join(f.state().directory, "usage.jsonl"), "utf8"),
   );
   assert.equal(usage.head, target);
+  assert.equal(usage.configuredModel, "fixture-reviewer");
   assert.equal(usage.model, "fixture-model");
   assert.equal(usage.actualModel, "fixture-model");
-  assert.equal(usage.reasoningEffort, "medium");
+  assert.equal(usage.reasoningEffort, "high");
   assert.equal(usage.modelRequests, 1);
   assert.equal(usage.input, 8);
   assert.equal(usage.cachedInput, 3);
@@ -228,6 +234,9 @@ test("repeat blockers pause once the same behavior is blocked twice and resume w
   assert.equal(finish.status, 0, finish.stderr);
   const calls = f.calls();
   assert.equal(calls.length, 5);
+  const { argv } = calls[3];
+  assert.equal(argv[argv.indexOf("--model") + 1], "fixture-default");
+  assert.equal(argv[argv.indexOf("--effort") + 1], "medium");
   assert.deepEqual(calls[3].handoff.blockingRounds, { "round-limit": 2 });
   assert.deepEqual(calls[3].handoff.checkpoints[0].cases, agreed);
   assert.deepEqual(calls[4].handoff.resolution.evidence.passed, [
@@ -237,9 +246,18 @@ test("repeat blockers pause once the same behavior is blocked twice and resume w
     "full suite: unavailable",
   ]);
   assert.equal(calls[4].handoff.previousReview.target, calls[2].handoff.target);
-  assert.equal(f.state().reviewRounds, 3);
-  assert.equal(f.state().resolveRounds, 2);
-  assert.equal(f.state().approved, true);
+  const state = f.state();
+  assert.equal(state.reviewRounds, 3);
+  assert.equal(state.resolveRounds, 2);
+  assert.equal(state.approved, true);
+  const usage = readFileSync(path.join(state.directory, "usage.jsonl"), "utf8")
+    .trim()
+    .split("\n")
+    .map(JSON.parse);
+  assert.deepEqual(
+    usage.map(({ reasoningEffort }) => reasoningEffort),
+    ["high", "medium", "high", "medium", "high"],
+  );
 });
 
 test("a maintainer decision resumes by reviewing a newer tree before any resolve", (t) => {

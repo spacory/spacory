@@ -22,7 +22,7 @@ _spacory_setting() {
 configure_agent() {
   SPACORY_AGENT_ROLE="${1:-}"
   SPACORY_AGENT_MODE="${2:-}"
-  local role mode prefix legacy_model=CLAUDE_MODEL
+  local role mode prefix
   if [ -n "$SPACORY_AGENT_ROLE$SPACORY_AGENT_MODE" ] &&
      ! _spacory_contract_files "$SPACORY_AGENT_ROLE" "$SPACORY_AGENT_MODE" >/dev/null; then
     _spacory_reset_result
@@ -31,18 +31,21 @@ configure_agent() {
   fi
   role="$(printf '%s' "$SPACORY_AGENT_ROLE" | tr '[:lower:]' '[:upper:]')"
   mode="$(printf '%s' "$SPACORY_AGENT_MODE" | tr '[:lower:]' '[:upper:]')"
-  prefix="SPACORY_${role}"
-  SPACORY_RESOLVED_PROVIDER="$(_spacory_setting "${prefix}_${mode}_PROVIDER" "${prefix}_PROVIDER" SPACORY_AGENT_PROVIDER SPACORY_AGENT_ENGINE)"
-  SPACORY_RESOLVED_PROVIDER="${SPACORY_RESOLVED_PROVIDER:-claude}"
-  [ "$SPACORY_RESOLVED_PROVIDER" != codex ] || legacy_model=CODEX_MODEL
-  SPACORY_RESOLVED_MODEL="$(_spacory_setting "${prefix}_${mode}_MODEL" "${prefix}_MODEL" SPACORY_AGENT_MODEL "$legacy_model")"
+  prefix="AGENT_${role}"
+  _AGENT_RESOLVED_PROVIDER="$(_spacory_setting "${prefix}_${mode}_PROVIDER" "${prefix}_PROVIDER" AGENT_PROVIDER)"
+  _AGENT_RESOLVED_MODEL="$(_spacory_setting "${prefix}_${mode}_MODEL" "${prefix}_MODEL" AGENT_MODEL)"
+
+  _AGENT_RESOLVED_EFFORT="${AGENT_EFFORT:-}"
+  if [ "$role" = REVIEWER ]; then
+    _AGENT_RESOLVED_EFFORT="${REVIEWER_EFFORT:-$_AGENT_RESOLVED_EFFORT}"
+  fi
 }
 
-spacory_engine() { printf '%s' "${SPACORY_RESOLVED_PROVIDER:-${SPACORY_AGENT_PROVIDER:-${SPACORY_AGENT_ENGINE:-claude}}}"; }
+spacory_engine() { printf '%s' "${_AGENT_RESOLVED_PROVIDER:-${AGENT_PROVIDER:-claude}}"; }
 
 _spacory_reset_result() {
   SPACORY_AGENT_RESULT_PROVIDER="$(spacory_engine)"
-  SPACORY_AGENT_RESULT_MODEL="${SPACORY_RESOLVED_MODEL:-}"
+  SPACORY_AGENT_RESULT_MODEL="${_AGENT_RESOLVED_MODEL:-}"
   SPACORY_AGENT_RESULT_ROLE="${SPACORY_AGENT_ROLE:-}"
   SPACORY_AGENT_RESULT_MODE="${SPACORY_AGENT_MODE:-}"
   SPACORY_AGENT_RESULT_STATUS=success
@@ -223,7 +226,7 @@ launch_agent() {
   if [ -n "${SPACORY_AGENT_USAGE_LOG:-}" ]; then
     printf '%s' "$SPACORY_AGENT_RESULT_STDOUT" | node "$_SPACORY_ENGINE_DIR/usage.mjs" run \
       "$SPACORY_AGENT_RESULT_PROVIDER" "$SPACORY_AGENT_RESULT_MODEL" "$SPACORY_AGENT_RESULT_ROLE" \
-      "$SPACORY_AGENT_RESULT_MODE" "$((SECONDS - started))" "$rc" || :
+      "$SPACORY_AGENT_RESULT_MODE" "$((SECONDS - started))" "$rc" "$_AGENT_RESOLVED_EFFORT" || :
   fi
   if [ "$rc" -ne 0 ]; then
     SPACORY_AGENT_RESULT_STATUS=execution_error

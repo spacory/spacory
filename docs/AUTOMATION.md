@@ -350,6 +350,7 @@ re-review can reopen the previous reviewer session for that PR, prior head, and
 provider/model by ID. The provider exits and the isolated worktree is removed
 between rounds. The next review receives both SHAs and the link to the previous
 findings. If it cannot resume or produces no verdict, the dispatcher starts a
-fresh review using the PR and issue. The report shows fresh and resumed
-re-review totals separately. Compare matched rounds with the same model and
-review scope before changing the default.
+fresh review using the PR and issue. A resumed Codex review keeps the session's
+saved effort when `REVIEWER_EFFORT` and `AGENT_EFFORT` are both unset. The report
+shows fresh and resumed re-review totals separately. Compare matched rounds
+with the same model and review scope before changing the default.
