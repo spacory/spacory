@@ -446,6 +446,29 @@ test("a requested fix without a push blocks instead of restarting review", (t) =
   assert.deepEqual(state.labels, ["agent:blocked"]);
 });
 
+test("the remote workflow resolves two successive blockers through pushes before acceptance", (t) => {
+  const f = fixture(t, {
+    answers: [
+      { mode: "review", verdict: "changes requested" },
+      { mode: "resolve", push: "b" },
+      { mode: "review", verdict: "changes requested" },
+      { mode: "resolve", push: "c" },
+      { mode: "review", verdict: "approve" },
+    ],
+  });
+  const state = f.dispatch("wake", "pr", "34");
+  assert.deepEqual(calls(state), [
+    "review",
+    "resolve",
+    "review",
+    "resolve",
+    "review",
+    "acceptance",
+  ]);
+  assert.equal(state.head, sha("c"));
+  assert.deepEqual(state.labels, ["agent:accepted"]);
+});
+
 test("Product changes get an Engineer re-review before acceptance", (t) => {
   const f = fixture(t, {
     answers: [

@@ -55,7 +55,13 @@ _spacory_prepare_contract() {
     return 1
   }
   _SPACORY_AGENT_CONTRACT="Canonical instructions for role=$role mode=$mode. Run exactly this mode. Use the included text for the contracts below."
+  if [ "${SPACORY_AGENT_LOCAL:-}" = 1 ]; then
+    _SPACORY_AGENT_CONTRACT+=$'\n'"For this local run, follow the local handoff for inputs, verification, and output. Apply the review/resolve judgment below without following its PR, GitHub, push, or notification steps."
+  fi
   while IFS= read -r file; do
+    if [ "${SPACORY_AGENT_LOCAL:-}" = 1 ] && [ "$file" = skills/spacory-notify/SKILL.md ]; then
+      continue
+    fi
     source="$_SPACORY_ENGINE_DIR/$file"
     [ -f "$source" ] && [ -r "$source" ] && [ -s "$source" ] || {
       _spacory_config_error "missing, empty, or unreadable canonical contract: .agents/$file"

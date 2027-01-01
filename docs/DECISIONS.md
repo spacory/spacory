@@ -5,6 +5,15 @@ A lightweight log of notable decisions and the reasoning behind them, so the
 
 ---
 
+## Identify local review approvals by Git tree
+
+The local review loop builds a Git tree from the working files using a
+temporary index. This gives unstaged edits and untracked files a reviewable
+identity before a commit exists. The maintainer can compare the staged and
+committed trees with that identity across the handoff to GitHub. Each checkout
+keeps its own handoff under Git metadata, so a checkpoint and its review budget
+follow that checkout.
+
 ## Start autosave with one record per draft
 
 The pre-production editor starts with fresh, versioned storage keys for live

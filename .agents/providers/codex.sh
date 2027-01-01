@@ -38,6 +38,13 @@ _launch_codex() {
     [ -z "$name" ] || cli_settings+=( -c "mcp_servers.$name.enabled=false" )
   done <<<"$servers"
   local shell_overrides=( -c allow_login_shell=false )
+  if { [ "${SPACORY_AGENT_LOCAL:-}" = 1 ] || [ "${SPACORY_AGENT_PILOT_MEASUREMENT:-}" = 1 ]; } &&
+     [ -n "${CODEX_REASONING_EFFORT:-}" ]; then
+    case "$CODEX_REASONING_EFFORT" in
+      none|minimal|low|medium|high|xhigh) cli_settings+=( -c "model_reasoning_effort=$CODEX_REASONING_EFFORT" ) ;;
+      *) echo "error: invalid configuration: unknown CODEX_REASONING_EFFORT" >&2; return 1 ;;
+    esac
+  fi
   if [ -n "${SPACORY_GH_BIN:-}" ]; then
     # Carry the verified route through restricted inheritance. Inject only the
     # runner's Git helper config so unrelated Git overrides stay out of CLI args.

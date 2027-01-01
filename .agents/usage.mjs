@@ -59,6 +59,38 @@ export function providerResult(provider, raw, configuredModel = null) {
   };
 }
 
+function pilotMeasurement(provider, raw, data, env) {
+  const events = jsonLines(raw);
+  const init = events.find(
+    ({ type, subtype }) => type === "system" && subtype === "init",
+  );
+  const result = events.findLast(({ type }) => type === "result");
+  const turn = events.findLast(({ type }) => type === "turn.completed");
+  const thread = events.find(({ type }) => type === "thread.started");
+  const requestIds = new Set(
+    events.map(({ requestId }) => requestId).filter(Boolean),
+  );
+  return {
+    local: env.SPACORY_AGENT_LOCAL === "1",
+    actualModel:
+      init?.model ??
+      Object.keys(result?.modelUsage ?? {})[0] ??
+      turn?.model ??
+      thread?.model ??
+      null,
+    reasoningEffort:
+      (provider === "claude"
+        ? env.CLAUDE_EFFORT
+        : env.CODEX_REASONING_EFFORT) || null,
+    modelRequests: requestIds.size || null,
+    modelTurns: numberOrNull(result?.num_turns),
+    uncachedInput:
+      data.input !== null && data.cachedInput !== null
+        ? data.input - data.cachedInput
+        : null,
+  };
+}
+
 function append(file, record) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
@@ -318,6 +350,10 @@ function main([command, first, ...args], env) {
       previousHead: env.SPACORY_AGENT_PREVIOUS_HEAD || null,
       resumed: Boolean(env.SPACORY_AGENT_RESUME_ID),
       ...data,
+      ...(env.SPACORY_AGENT_LOCAL === "1" ||
+      env.SPACORY_AGENT_PILOT_MEASUREMENT === "1"
+        ? pilotMeasurement(first, raw, data, env)
+        : {}),
     });
   } else throw new Error("Unknown usage command");
 }
