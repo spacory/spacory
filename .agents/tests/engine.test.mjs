@@ -103,8 +103,7 @@ if (cli === 'git') {
     else console.log(process.env.MOCK_PR_HEAD ?? 'a'.repeat(40));
   }
   if (args[2] === 'merge-base' && args[3] !== '--is-ancestor') {
-    console.log(args.at(-1) === 'b'.repeat(40) && process.env.MOCK_CHANGED_BASE
-      ? 'd'.repeat(40) : 'c'.repeat(40));
+    console.log(args[3]);
   }
   if (args[2] === 'diff') console.log('changed.ts | 2 +-');
   if (args[2] === 'worktree' && args[3] === 'add') {
@@ -930,12 +929,17 @@ for (const [runner, mode, provider, extras] of [
   });
 }
 
-for (const fallback of [false, true]) {
-  test(`re-review passes a ${fallback ? "full" : "delta"} stat and only current CI evidence`, () => {
+for (const [label, reviewedBase] of [
+  ["the same base", "c".repeat(40)],
+  ["a retargeted PR", "d".repeat(40)],
+  ["an unknown previous base", ""],
+]) {
+  test(`re-review chooses the pinned range for ${label} and passes only current CI evidence`, () => {
     const f = fixture();
     const head = "a".repeat(40);
     const previous = "b".repeat(40);
     const base = "c".repeat(40);
+    const fallback = reviewedBase !== base;
     const r = spawnSync(
       "/bin/bash",
       [path.join(root, ".agents/run-engineer.sh"), "review", "14"],
@@ -946,7 +950,7 @@ for (const fallback of [false, true]) {
           SPACORY_AGENT_HEAD: head,
           SPACORY_AGENT_BASE: base,
           SPACORY_AGENT_PREVIOUS_HEAD: previous,
-          MOCK_CHANGED_BASE: fallback ? "1" : "",
+          SPACORY_AGENT_PREVIOUS_BASE: reviewedBase,
           MOCK_CI_HEAD: fallback ? previous : head,
         },
         encoding: "utf8",

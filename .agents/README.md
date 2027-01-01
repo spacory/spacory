@@ -63,15 +63,16 @@ node .agents/local-loop.mjs status
 The review target is the Git tree that would result from staging the working
 files, including edits, deletions, and unignored new files. Reviewers receive
 the exact tree, the baseline, and the previous findings. Resolvers leave
-changes in the working tree and report their verification. Sessions start
+changes in the working tree and report the tree they verified. Reviewers receive
+those checks when the verification tree matches the review target. Sessions start
 fresh. Keep the checkout idle while a session runs. The pilot supports full
 checkouts without index conflicts, sparse entries, or submodules.
 
 After a second review blocks on the same behavior, `status` shows the pending
 checkpoint. Agree on concrete cases and expected outcomes with the maintainer,
 who owns any scope change or deferral. Record one or more cases for every
-behavior listed in the checkpoint. An optional `decision` records a maintainer
-scope decision.
+behavior listed in the checkpoint. When the checkpoint asks a maintainer
+question, answer it explicitly in the `decision` field.
 
 ```json
 {

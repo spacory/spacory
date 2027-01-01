@@ -14,9 +14,10 @@ The live working tree is available for reading files and running checks.
 Review leaves it intact.
 
 Resolve only the supplied findings using the agreed observable cases and the
-smallest justified change. Leave fixes in the working tree and run the canonical
-verification gates. Report checks that passed, failed, or were blocked by the
-environment. Surface an unresolved scope or behavior decision to the maintainer.
+smallest justified change. Leave fixes in the working tree. Run the supplied
+`snapshotCommand` in the checkout to identify the tree before running the
+verification gates. Report passed, failed, or environment-blocked checks for
+that tree. Surface an unresolved scope or behavior decision to the maintainer.
 Scope changes and deferrals require the maintainer's explicit agreement.
 
 Return one JSON object as the entire final answer, with these fields:
@@ -24,6 +25,8 @@ Return one JSON object as the entire final answer, with these fields:
 - `target` is the input target tree ID, verbatim.
 - `verdict` is `approve`, `changes-requested`, or `needs-maintainer` for
   review. For resolve use `resolved` or `needs-maintainer`.
+- `verifiedTree` is required for `resolved`. Use the tree ID from
+  `snapshotCommand` for the checks in `evidence`.
 - `reason` states the decision or the question for the maintainer.
 - `findings` lists blocking findings on review, and is empty on approval or
   resolve. Each entry has `behavior` (a short stable lower-kebab-case identifier,

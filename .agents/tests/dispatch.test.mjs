@@ -144,7 +144,7 @@ function mock() {
           isCrossRepository: false,
           labels: state.labels.map((name) => ({ name })),
           headRefOid: state.head,
-          baseRefOid: "e".repeat(40),
+          baseRefOid: state.base ?? "e".repeat(40),
         });
       } else throw new Error(args.join(" "));
       return;
@@ -221,6 +221,7 @@ function mock() {
     agent: command,
     head: state.head,
     context,
+    previousBase: process.env.SPACORY_AGENT_PREVIOUS_BASE || null,
     resume: process.env.SPACORY_AGENT_RESUME_ID || null,
   });
   const entry = state.answers.shift() ?? {};
@@ -230,6 +231,7 @@ function mock() {
   if (mode === "implement") state.exists = true;
   if (mode === "reconcile" && entry.push) state.behind = 0;
   if (entry.push) state.head = entry.push.repeat(40);
+  if (entry.base) state.base = entry.base.repeat(40);
   if (!entry.noVerdict && (mode === "review" || mode === "acceptance")) {
     const role = mode === "review" ? "Engineer review" : "Product acceptance";
     const verdict =
@@ -391,7 +393,7 @@ test("implementation, Engineer request, pushed fix and approval hand off directl
     answers: [
       { mode: "implement" },
       { mode: "review", verdict: "changes requested" },
-      { mode: "resolve", push: "b" },
+      { mode: "resolve", push: "b", base: "f" },
     ],
   });
   const state = f.dispatch("wake", "issue", "12");
@@ -412,6 +414,7 @@ test("implementation, Engineer request, pushed fix and approval hand off directl
     state.calls[3].context,
     new RegExp(`Previous head: ${sha("a")}`),
   );
+  assert.equal(state.calls[3].previousBase, sha("e"));
   assert.match(state.calls[4].context, /Engineer's approval and evidence/);
   assert.deepEqual(calls(f.dispatch("wake", "pr", "34")), calls(state));
 });

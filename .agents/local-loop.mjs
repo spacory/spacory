@@ -13,9 +13,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const [command, ...args] = process.argv.slice(2);
-const limits = { start: 2, run: 0, resume: 1, status: 0, check: 1 };
+const limits = {
+  start: 2,
+  run: 0,
+  resume: 1,
+  status: 0,
+  check: 1,
+  snapshot: 0,
+};
 const usage =
-  "Usage: node .agents/local-loop.mjs start BASE BRIEF | run | resume CASES.json | status | check [--staged | COMMIT]";
+  "Usage: node .agents/local-loop.mjs start BASE BRIEF | run | resume CASES.json | status | check [--staged | COMMIT] | snapshot";
 const behaviorKey = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const text = (value) => typeof value === "string" && value.trim().length > 0;
 const record = (value) =>
@@ -128,8 +135,10 @@ function result(raw, mode, target) {
     ((mode === "resolve" || value.verdict === "approve") &&
       value.findings.length) ||
     (value.verdict === "resolved" &&
-      !value.evidence.passed.length &&
-      !value.evidence.blocked.length) ||
+      (!text(value.verifiedTree) ||
+        value.verifiedTree.length !== target.length ||
+        !/^[a-f0-9]+$/.test(value.verifiedTree) ||
+        (!value.evidence.passed.length && !value.evidence.blocked.length))) ||
     (["approve", "resolved"].includes(value.verdict) &&
       value.evidence.failed.length)
   ) {
@@ -137,8 +146,8 @@ function result(raw, mode, target) {
       `${mode} returned a missing, invalid, or mismatched result for tree ${target}.`,
     );
   }
-  const { verdict, reason, findings, evidence } = value;
-  return { target, verdict, reason, findings, evidence };
+  const { verdict, reason, findings, evidence, verifiedTree } = value;
+  return { target, verdict, reason, findings, evidence, verifiedTree };
 }
 
 function launch(mode, handoff, root, directory) {
@@ -184,13 +193,13 @@ function launch(mode, handoff, root, directory) {
   });
 }
 
-function checkpointCases(input, required) {
+function checkpointCases(input, { behaviors, decisionRequired }) {
   const value = JSON.parse(input);
+  const cases = value?.cases ?? [];
   if (
     !record(value) ||
-    !Array.isArray(value.cases) ||
-    !value.cases.length ||
-    !value.cases.every(
+    !Array.isArray(cases) ||
+    !cases.every(
       (entry) =>
         record(entry) &&
         text(entry.behavior) &&
@@ -198,8 +207,8 @@ function checkpointCases(input, required) {
         text(entry.scenario) &&
         text(entry.expected),
     ) ||
-    !required.every((behavior) =>
-      value.cases.some((entry) => entry.behavior === behavior),
+    !behaviors.every((behavior) =>
+      cases.some((entry) => entry.behavior === behavior),
     ) ||
     (value.decision !== undefined && !text(value.decision))
   ) {
@@ -207,7 +216,11 @@ function checkpointCases(input, required) {
       "Supply observable cases and expected outcomes for all checkpoint behaviors. A scope decision, when supplied, must be nonempty.",
     );
   }
-  return { cases: value.cases, decision: value.decision };
+  if (decisionRequired && !text(value.decision))
+    throw new Error(
+      "Answer the pending maintainer question in the decision field.",
+    );
+  return { cases, decision: value.decision };
 }
 
 async function main() {
@@ -219,6 +232,11 @@ async function main() {
     throw new Error(usage);
   }
   const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]).trim();
+  const runner = fileURLToPath(import.meta.url);
+  const snapshotCommand =
+    runner === path.join(root, ".agents", "local-loop.mjs")
+      ? ["npm", "run", "--silent", "agents:snapshot"]
+      : ["node", runner, "snapshot"];
   const directory = git(root, [
     "rev-parse",
     "--path-format=absolute",
@@ -226,6 +244,10 @@ async function main() {
     "spacory-local",
   ]).trim();
   mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (command === "snapshot") {
+    console.log(snapshot(root, directory));
+    return;
+  }
   const lock = path.join(directory, "lock");
   try {
     mkdirSync(lock);
@@ -328,10 +350,7 @@ async function main() {
         throw new Error("There is no pending maintainer checkpoint.");
       if (state.reviewRounds >= state.cap)
         throw new Error("Review cap reached.");
-      const cases = checkpointCases(
-        readBounded(args[0], 12_000),
-        state.pause.behaviors,
-      );
+      const cases = checkpointCases(readBounded(args[0], 12_000), state.pause);
       state.checkpoints.push({ ...state.pause, ...cases });
       delete state.pause;
       save(state);
@@ -372,6 +391,7 @@ async function main() {
         brief: state.brief,
         target,
         comparison,
+        snapshotCommand: mode === "resolve" ? snapshotCommand : undefined,
         previousReview: previous && {
           target: previous.target,
           findings: previous.findings,
@@ -425,7 +445,7 @@ async function main() {
       if (mode === "resolve") {
         if (answer.verdict === "resolved") {
           state.resolution = {
-            target: after,
+            target: answer.verifiedTree,
             evidence: answer.evidence,
             reason: answer.reason,
           };
@@ -487,6 +507,7 @@ async function main() {
           target,
           reason,
           behaviors: repeated.length ? repeated : behaviors,
+          decisionRequired: answer.verdict === "needs-maintainer",
         };
         save(state);
         throw new Error(`Maintainer checkpoint required. ${reason}`);

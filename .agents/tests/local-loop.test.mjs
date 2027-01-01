@@ -24,7 +24,7 @@ const callsFile = process.env.TEST_CALLS;
 const calls = JSON.parse(fs.readFileSync(callsFile));
 const response = queue[calls.length];
 if (!response) process.exit(10);
-const { edit, wrongTarget, ...reply } = response;
+const { edit, lateEdit, omitVerifiedTree, wrongTarget, ...reply } = response;
 fs.writeFileSync(callsFile, JSON.stringify([...calls, {
   handoff, argv: process.argv.slice(2).filter((arg) => arg !== prompt),
   route: ["GH_TOKEN", "TELEGRAM_BOT_TOKEN"].filter((key) => process.env[key]),
@@ -32,6 +32,10 @@ fs.writeFileSync(callsFile, JSON.stringify([...calls, {
   notifyContract: prompt.includes("BEGIN .agents/skills/spacory-notify"),
 }]));
 if (edit) fs.appendFileSync("tracked", edit);
+const verifiedTree = reply.verdict === "resolved" && !omitVerifiedTree
+  ? execFileSync(handoff.snapshotCommand[0], handoff.snapshotCommand.slice(1), { encoding: "utf8" }).trim()
+  : undefined;
+if (lateEdit) fs.appendFileSync("tracked", lateEdit);
 console.log(JSON.stringify({ type: "system", subtype: "init", model: "fixture-model" }));
 console.log(JSON.stringify({ type: "assistant", requestId: "test-request" }));
 console.log(JSON.stringify({ type: "assistant", requestId: "test-request" }));
@@ -39,6 +43,7 @@ console.log(JSON.stringify({
   type: "result",
   result: reply.verdict && JSON.stringify({
     target: wrongTarget ? "wrong-target" : handoff.target,
+    verifiedTree,
     reason: "Fixture result",
     findings: [],
     evidence: { passed: ["focused test"], blocked: ["full suite: unavailable"], failed: [] },
@@ -294,6 +299,56 @@ test("a maintainer decision resumes by reviewing a newer tree before any resolve
   assert.equal(f.calls()[3].handoff.resolution, undefined);
 });
 
+test("a resolver's checks stay with the tree captured before a later edit", (t) => {
+  const f = fixture(t, [
+    blocking,
+    { ...resolved, lateEdit: "changed after verification\n" },
+    approve,
+  ]);
+  const start = f.start();
+  assert.equal(start.status, 0, start.stderr);
+  const { target, resolution } = f.calls()[2].handoff;
+  assert.equal(resolution, undefined);
+  const checkedTree = f.state().resolution.target;
+  assert.notEqual(checkedTree, target);
+  assert.doesNotMatch(
+    f.git("show", `${checkedTree}:tracked`),
+    /changed after verification/,
+  );
+});
+
+test("a resolver's question requires a maintainer decision", (t) => {
+  const f = fixture(t, [
+    blocking,
+    { verdict: "needs-maintainer", reason: "Can recovery be deferred?" },
+    resolved,
+    approve,
+  ]);
+  assert.match(f.start().stderr, /Can recovery be deferred/);
+  writeFileSync(
+    f.cases,
+    JSON.stringify({
+      cases: [
+        {
+          behavior: "unrelated",
+          scenario: "Open the app.",
+          expected: "Show the editor.",
+        },
+      ],
+    }),
+  );
+  assert.match(
+    f.run("resume", f.cases).stderr,
+    /Answer the pending maintainer question/,
+  );
+  assert.equal(f.calls().length, 2);
+  const decision = "Keep recovery in scope.";
+  writeFileSync(f.cases, JSON.stringify({ decision }));
+  const resume = f.run("resume", f.cases);
+  assert.equal(resume.status, 0, resume.stderr);
+  assert.equal(f.calls()[2].handoff.checkpoints[0].decision, decision);
+});
+
 for (const [label, invalid, diagnostic] of [
   ["missing", {}, /missing, invalid, or mismatched/],
   [
@@ -327,8 +382,12 @@ for (const [label, invalid, diagnostic] of [
   });
 }
 
-test("a resolver without a valid result stops and preserves its edits for a fresh review", (t) => {
-  const f = fixture(t, [blocking, { edit: "partial fix\n" }, approve]);
+test("a resolver without a verified tree stops and preserves its edits for a fresh review", (t) => {
+  const f = fixture(t, [
+    blocking,
+    { ...resolved, edit: "partial fix\n", omitVerifiedTree: true },
+    approve,
+  ]);
   assert.match(
     f.start().stderr,
     /resolve returned a missing, invalid, or mismatched/,

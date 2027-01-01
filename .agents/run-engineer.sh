@@ -146,9 +146,11 @@ if [ "$MODE" = review ]; then
   prepare_spacory_review_revision "$REPO_ROOT" "$NUM" || exit 1
   range="$SPACORY_AGENT_BASE...$SPACORY_AGENT_HEAD"
   previous="${SPACORY_AGENT_PREVIOUS_HEAD:-}"
+  reviewed_base="${SPACORY_AGENT_PREVIOUS_BASE:-}"
   if [[ "$previous" =~ ^[0-9a-f]{40}$ ]] && [ "$previous" != "$SPACORY_AGENT_HEAD" ] &&
+     [[ "$reviewed_base" =~ ^[0-9a-f]{40}$ ]] &&
      git -C "$REPO_ROOT" merge-base --is-ancestor "$previous" "$SPACORY_AGENT_HEAD" 2>/dev/null &&
-     previous_base="$(git -C "$REPO_ROOT" merge-base "$SPACORY_AGENT_BASE" "$previous")" &&
+     previous_base="$(git -C "$REPO_ROOT" merge-base "$reviewed_base" "$previous" 2>/dev/null)" &&
      head_base="$(git -C "$REPO_ROOT" merge-base "$SPACORY_AGENT_BASE" "$SPACORY_AGENT_HEAD")" &&
      [ -n "$head_base" ] && [ "$previous_base" = "$head_base" ]; then
     range="$previous..$SPACORY_AGENT_HEAD"
