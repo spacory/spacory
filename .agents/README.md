@@ -45,6 +45,116 @@ for the existing Engineer review capacity, not an additional pipeline stage.
 Each role is **mode-aware**: the task it's given selects the mode, and it runs only
 that mode per run.
 
+## Local review and resolve pilot
+
+Use a checkout containing the candidate edits, a local Markdown issue brief
+with observable acceptance criteria, and a baseline commit in the current
+branch's history. Put the brief and checkpoint files outside the checkout.
+Export the shared provider, model, and effort settings from the section below
+in the calling shell. Local sessions use the review and
+resolve contracts and the selected provider's normal account. The local
+runner uses Git and a local handoff for coordination.
+
+```bash
+node .agents/local-loop.mjs start origin/main /tmp/issue-brief.md
+node .agents/local-loop.mjs status
+```
+
+The review target is the Git tree that would result from staging the working
+files, including edits, deletions, and unignored new files. Reviewers receive
+the exact tree, the baseline, and the previous findings. Resolvers leave
+changes in the working tree and report the tree they verified. Reviewers receive
+those checks when the verification tree matches the review target. Sessions start
+fresh. Keep the checkout idle while a session runs. The pilot supports full
+checkouts without index conflicts, sparse entries, or submodules.
+
+After a second review blocks on the same behavior, `status` shows the pending
+checkpoint. Agree on concrete cases and expected outcomes with the maintainer,
+who owns any scope change or deferral. Record one or more cases for every
+behavior listed in the checkpoint. When the checkpoint asks a maintainer
+question, answer it explicitly in the `decision` field.
+
+```json
+{
+  "cases": [
+    {
+      "behavior": "draft-recovery",
+      "scenario": "Restore a draft after available storage increases.",
+      "expected": "The latest recoverable draft appears."
+    }
+  ]
+}
+```
+
+```bash
+node .agents/local-loop.mjs resume /tmp/agreed-cases.json
+```
+
+`run` continues after a stopped session. A missing or invalid reply stops the
+invocation and any partial edits are reviewed before another resolve. The
+shared `SPACORY_MAX_ROUNDS` setting defaults to five review launches per local
+loop, including interrupted attempts. A checkpoint preserves that budget.
+`status` displays the findings, passed and environment-blocked checks,
+round counts, and metadata location. Each checkout holds one handoff and
+one usage log under `git rev-parse --git-path spacory-local`. Use a fresh
+checkout for a separate trial. If a hard kill leaves a lock, confirm the runner
+and its agent have exited before removing the `lock` directory.
+
+The maintainer stages the candidate, checks the index, commits normally, and
+verifies the resulting commit before handing it off to GitHub.
+
+```bash
+git add -A &&
+node .agents/local-loop.mjs check --staged &&
+git commit &&
+node .agents/local-loop.mjs check HEAD
+```
+
+Use the commit ID reported by `check HEAD` for the handoff. Working-tree edits
+require approval of the new tree within the remaining budget. The normal PR
+workflow still runs independent Engineer review, CI, Product acceptance, and
+the existing merge gates.
+
+### Pilot comparison
+
+Both paths give re-review a bounded diff stat and prior findings. The local
+path attaches verification from the exact target tree. The PR path can reuse
+green CI on the pinned head. Reviewers expand the diff or run focused checks
+when the supplied evidence leaves a material question open.
+
+Pair trials from the same baseline, issue brief, starting candidate, model IDs,
+`AGENT_EFFORT`, and any `REVIEWER_EFFORT` override. For PR runs set
+`SPACORY_AGENT_PILOT_MEASUREMENT=1`, enable `SPACORY_AGENT_USAGE_LOG`, and set
+`SPACORY_REVIEWER_RESUME=0` so both arms use fresh sessions. Use a fresh log for
+each arm. Give GitHub the starting candidate in the webhook arm and the
+locally approved candidate in the local arm.
+
+Start the clock when the maintainer begins the handoff of the starting candidate.
+End at independent Engineer approval and green CI on the same commit. In the
+local arm, add the local usage log and the usage for independent review and any
+subsequent fixes on GitHub. Include queue time, local checkpoints, and publishing
+in wall time. Compare token use first, elapsed time second, and maintainer actions
+third.
+
+| Measure | Evidence |
+|---|---|
+| Review and resolve rounds, repeat blockers by behavior | Local `status` and the PR review history |
+| Consequential findings after push | Independent review of the approved commit, with the reviewed SHA |
+| Elapsed time | Start and approval timestamps, plus per-session elapsed seconds in the usage log |
+| Model requests and cumulative, cached, uncached input and output | Usage log counts across review and resolve sessions. Request counts represent distinct request IDs exposed by the CLI. Keep model turns separate. |
+| Maintainer actions | Record invocations, checkpoint decisions, publishing, and manual recovery actions |
+| Model and reasoning effort | Provider-reported `actualModel` and explicit `reasoningEffort` per session. Mark unavailable values as unknown. |
+
+The paired scripted replay produced three reviews and two resolves on both
+paths. It supplied a second blocker in the same behavior. The local path
+paused for cases before its second resolve. The PR path followed its normal
+push, re-review, and Product acceptance flow. The replay uses mock agents
+and services. Live trials stopped before inference because Claude could
+not verify its sign-in and Codex could not initialize its account state in
+the sandbox. Live timing, requests, token use, and consequential findings
+after push remain unmeasured. PR #201 is historical context from a different
+task. A paired live baseline is needed to evaluate savings.
+
 ### Where the behaviour lives: canonical contracts
 
 [`.agents/skills/`](skills/) holds one canonical `SKILL.md` per role and a

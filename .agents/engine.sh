@@ -226,7 +226,7 @@ launch_agent() {
   if [ -n "${SPACORY_AGENT_USAGE_LOG:-}" ]; then
     printf '%s' "$SPACORY_AGENT_RESULT_STDOUT" | node "$_SPACORY_ENGINE_DIR/usage.mjs" run \
       "$SPACORY_AGENT_RESULT_PROVIDER" "$SPACORY_AGENT_RESULT_MODEL" "$SPACORY_AGENT_RESULT_ROLE" \
-      "$SPACORY_AGENT_RESULT_MODE" "$((SECONDS - started))" "$rc" || :
+      "$SPACORY_AGENT_RESULT_MODE" "$((SECONDS - started))" "$rc" "$_AGENT_RESOLVED_EFFORT" || :
   fi
   if [ "$rc" -ne 0 ]; then
     SPACORY_AGENT_RESULT_STATUS=execution_error

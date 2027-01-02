@@ -59,6 +59,35 @@ export function providerResult(provider, raw, configuredModel = null) {
   };
 }
 
+function pilotMeasurement(raw, data, local, effort) {
+  const events = jsonLines(raw);
+  const init = events.find(
+    ({ type, subtype }) => type === "system" && subtype === "init",
+  );
+  const result = events.findLast(({ type }) => type === "result");
+  const turn = events.findLast(({ type }) => type === "turn.completed");
+  const thread = events.find(({ type }) => type === "thread.started");
+  const requestIds = new Set(
+    events.map(({ requestId }) => requestId).filter(Boolean),
+  );
+  return {
+    local,
+    actualModel:
+      init?.model ??
+      Object.keys(result?.modelUsage ?? {})[0] ??
+      turn?.model ??
+      thread?.model ??
+      null,
+    reasoningEffort: effort || null,
+    modelRequests: requestIds.size || null,
+    modelTurns: numberOrNull(result?.num_turns),
+    uncachedInput:
+      data.input !== null && data.cachedInput !== null
+        ? data.input - data.cachedInput
+        : null,
+  };
+}
+
 function append(file, record) {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   appendFileSync(file, `${JSON.stringify(record)}\n`, { mode: 0o600 });
@@ -295,12 +324,13 @@ function main([command, first, ...args], env) {
     const [head, at = new Date().toISOString()] = args;
     append(file, { event: "accepted", pr: Number(first), head, at });
   } else if (command === "run") {
-    const [model, role, mode, elapsed, exit] = args;
+    const [model, role, mode, elapsed, exit, effort] = args;
     const configuredModel = model || null;
     const elapsedSeconds = Number(elapsed);
     const raw = readFileSync(0, "utf8");
     const { message, ...data } = providerResult(first, raw, configuredModel);
     const ended = Date.now();
+    const local = env.SPACORY_AGENT_LOCAL === "1";
     if (message) console.log(message);
     else if (raw.trim() && !jsonLines(raw).length) process.stdout.write(raw);
     append(file, {
@@ -318,6 +348,9 @@ function main([command, first, ...args], env) {
       previousHead: env.SPACORY_AGENT_PREVIOUS_HEAD || null,
       resumed: Boolean(env.SPACORY_AGENT_RESUME_ID),
       ...data,
+      ...(local || env.SPACORY_AGENT_PILOT_MEASUREMENT === "1"
+        ? pilotMeasurement(raw, data, local, effort)
+        : {}),
     });
   } else throw new Error("Unknown usage command");
 }

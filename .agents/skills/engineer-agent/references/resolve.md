@@ -18,13 +18,19 @@ gh api repos/{owner}/{repo}/pulls/<PR_NUMBER>/comments \
   --jq '.[] | "\(.path):\(.line // .original_line) — \(.user.login): \(.body)"'
 ```
 
-Treat **blocking** findings as required; address actionable nits if cheap and in
-scope. If a comment is ambiguous or you believe it is wrong, **reply on the PR and
-stop** rather than guessing — same rule as implement mode: ask, don't guess.
+Address confirmed blockers and actionable nits that are cheap and in scope.
+If feedback is ambiguous, ask for clarification on the PR and stop.
 
 ```bash
 gh pr comment <PR_NUMBER> --body "❓ Before I resolve: <specific question about a comment>"
 ```
+
+You may challenge a blocker once on the same revision. Quote the finding,
+name the revision, and give concrete evidence for your objection. Leave the
+revision intact and stop so a maintainer can
+[request a fresh review](../../../../docs/AUTOMATION.md#maintainer-requests).
+If Reviewer upholds the finding and you still disagree, ask the maintainer
+to decide before editing.
 
 ### Step 2 — Check out the branch and make minimal fixes
 
@@ -58,6 +64,9 @@ Leave a PR comment that **replies to every open point on the thread** (see
 finding, and a one-line reply to any question or suggestion you didn't act on and
 why. Keep it concise — a resolve comment is a follow-up, not a fresh essay. No AI
 attribution in commits (repo policy).
+
+Include the verified commit SHA on a `**Head:**` line and summarize the checks
+that ran. This lets a fresh reviewer reuse the evidence for that revision.
 
 ## Wrap-up
 

@@ -46,7 +46,8 @@ function recordFrom(body) {
       sha.test(record.head) &&
       Array.isArray(record.requests) &&
       record.requests.every((id) => requestId.test(id)) &&
-      (record.role === undefined || clarificationRoles.has(record.role))
+      (record.role === undefined || clarificationRoles.has(record.role)) &&
+      (record.base === undefined || sha.test(record.base))
     )
       return record;
   } catch {
@@ -176,7 +177,8 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
     result[verdict.role] = { ...verdict, id: comment.id };
     if (verdict.verdict === "changes")
       lastChanges = { ...verdict, checkpoint: started[verdict.role] };
-    if (verdict.role === "review") previous = result.review;
+    if (verdict.role === "review")
+      previous = { ...result.review, base: started.review.base };
   }
   const requests = new Map();
   const matching = (role) =>
@@ -264,6 +266,7 @@ function readPrState(pr, comments, inlineComments, actor, labelHistory = []) {
     clarifyReplies: [...clarifyReplies].join(","),
     extraLabels: labels.filter((label) => label !== active).join(","),
     conditionalClarifyHead,
+    previousBase: previous?.base ?? "",
   };
   return {
     state,
@@ -465,9 +468,14 @@ function main([command, number, action, head, requests = "", role]) {
   }
   if (command === "record") {
     const ids = requests ? requests.split(",") : [];
+    const base =
+      action === "review"
+        ? process.env.SPACORY_AGENT_BASE || undefined
+        : undefined;
     if (
       !actions.has(action) ||
       !sha.test(head) ||
+      (base !== undefined && !sha.test(base)) ||
       !ids.every((id) => requestId.test(id)) ||
       (role !== undefined && !clarificationRoles.has(role))
     ) {
@@ -478,7 +486,7 @@ function main([command, number, action, head, requests = "", role]) {
       "comment",
       number,
       "--body",
-      `${prefix}${JSON.stringify({ action, head, requests: ids, role })} -->`,
+      `${prefix}${JSON.stringify({ action, head, requests: ids, role, base })} -->`,
     );
     return;
   }

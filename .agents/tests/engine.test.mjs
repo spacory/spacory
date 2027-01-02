@@ -83,7 +83,14 @@ if (cli === 'gh') {
     console.log('password=fake-password');
   }
   if (args[0] === 'repo') console.log(process.env.MOCK_REPO_PERMISSION ?? 'ADMIN');
-  if (args[0] === 'pr') console.log('a'.repeat(40) + ' ' + 'c'.repeat(40));
+  if (args[0] === 'pr') {
+    if (args.includes('headRefOid,statusCheckRollup')) console.log(JSON.stringify({
+      headRefOid: process.env.MOCK_CI_HEAD,
+      statusCheckRollup: [{__typename: 'CheckRun', workflowName: 'CI', name: 'build-and-test',
+        status: 'COMPLETED', conclusion: 'SUCCESS'}],
+    }));
+    else console.log('a'.repeat(40) + ' ' + 'c'.repeat(40));
+  }
   process.exit(0);
 }
 if (cli === 'git') {
@@ -95,6 +102,10 @@ if (cli === 'git') {
     if (args.includes('--git-common-dir')) console.log(require('node:path').join(process.env.TMPDIR, 'common-git'));
     else console.log(process.env.MOCK_PR_HEAD ?? 'a'.repeat(40));
   }
+  if (args[2] === 'merge-base' && args[3] !== '--is-ancestor') {
+    console.log(args[3]);
+  }
+  if (args[2] === 'diff') console.log('changed.ts | 2 +-');
   if (args[2] === 'worktree' && args[3] === 'add') {
     const dir = require('node:path').join(args.at(-2), '.agents');
     fs.mkdirSync(dir, {recursive: true});
@@ -915,6 +926,49 @@ for (const [runner, mode, provider, extras] of [
       );
     }
     assert.ok(!existsSync(fetch.args[1]));
+  });
+}
+
+for (const [label, reviewedBase] of [
+  ["the same base", "c".repeat(40)],
+  ["a retargeted PR", "d".repeat(40)],
+  ["an unknown previous base", ""],
+]) {
+  test(`re-review chooses the pinned range for ${label} and passes only current CI evidence`, () => {
+    const f = fixture();
+    const head = "a".repeat(40);
+    const previous = "b".repeat(40);
+    const base = "c".repeat(40);
+    const fallback = reviewedBase !== base;
+    const r = spawnSync(
+      "/bin/bash",
+      [path.join(root, ".agents/run-engineer.sh"), "review", "14"],
+      {
+        cwd: root,
+        env: {
+          ...f.env,
+          SPACORY_AGENT_HEAD: head,
+          SPACORY_AGENT_BASE: base,
+          SPACORY_AGENT_PREVIOUS_HEAD: previous,
+          SPACORY_AGENT_PREVIOUS_BASE: reviewedBase,
+          MOCK_CI_HEAD: fallback ? previous : head,
+        },
+        encoding: "utf8",
+        timeout: 10000,
+      },
+    );
+    assert.equal(r.status, 0, r.stderr);
+    const range = fallback ? `${base}...${head}` : `${previous}..${head}`;
+    const diff = f.calls().find((call) => call.args[2] === "diff");
+    const prompt = f.calls().find((call) => call.cli === "claude").args[1];
+    assert.deepEqual(diff.args.slice(3), ["--stat=100,72,12", range, "--"]);
+    assert.ok(prompt.includes(`Pinned review range: ${range}.`));
+    assert.ok(prompt.includes(`Base: ${base}.`));
+    assert.ok(prompt.includes("changed.ts | 2 +-"));
+    assert.equal(
+      prompt.includes("has passing GitHub CI and checks"),
+      !fallback,
+    );
   });
 }
 
@@ -1742,6 +1796,9 @@ for (const provider of ["claude", "codex"]) {
       {
         AGENT_PROVIDER: provider,
         AGENT_MODEL: "configured",
+        AGENT_EFFORT: "medium",
+        REVIEWER_EFFORT: "high",
+        SPACORY_AGENT_PILOT_MEASUREMENT: "1",
         SPACORY_AGENT_USAGE_LOG: usage,
         SPACORY_AGENT_PR: "14",
         SPACORY_AGENT_RESUME_ID: session,
@@ -1754,6 +1811,7 @@ for (const provider of ["claude", "codex"]) {
     assert.equal(result.stdout, "review done\n");
     const invocation = f.calls().at(-1).args;
     assert.ok(invocation.includes(session));
+    assert.equal(invocation[invocation.indexOf("--effort") + 1], "high");
     assert.ok(
       invocation.includes(provider === "claude" ? "stream-json" : "--json"),
     );
@@ -1807,5 +1865,7 @@ for (const provider of ["claude", "codex"]) {
       ],
     );
     assert.equal(typeof row.elapsedSeconds, "number");
+    assert.equal(row.local, false);
+    assert.equal(row.reasoningEffort, "high");
   });
 }

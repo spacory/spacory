@@ -47,10 +47,10 @@ failure. Send the blocked wrap-up in headless mode.
 ## Answering the thread (every mode that reads or posts comments)
 
 A PR/issue discussion is a **conversation, and every comment that raises a point —
-a question, a request, a suggestion — deserves a reply.** Read the *whole* thread
-(`gh pr view <N> --comments`, and for a PR the inline
-`gh api repos/{owner}/{repo}/pulls/<N>/comments`) and make sure nothing on it is left
-unanswered, **whoever wrote it.** Don't sort comments into "human" vs "agent" and act
+a question, a request, a suggestion — deserves a reply.** Account for open points
+across the whole thread, including inline feedback. On re-review, follow the
+reading order in the review reference and retrieve older context as needed.
+Address open points **whoever wrote them.** Don't sort comments into "human" vs "agent" and act
 on only one kind: the headless agents post through the human's own GitHub login, so
 the two are indistinguishable anyway — just respond to whatever is still open. Fold
 your responses into the comment you post this run, addressing each open point **by

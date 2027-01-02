@@ -11,7 +11,8 @@ read_pr() {
   IFS='|' read -r PR_STAGE PR_HEAD PR_BASE PR_ELIGIBLE PR_ENGINEER PR_PRODUCT \
     PR_ENGINEER_ID PR_PREVIOUS_HEAD PR_PREVIOUS_ID PR_CHANGE_HEAD PR_RESOLVE_HEAD \
     PR_RECONCILE_HEAD PR_CLARIFY_ROLE PR_REQUESTS PR_CLARIFY_ENDED PR_ACTIVE_CLARIFICATION \
-    PR_ACTIVE_CLARIFY_ROLE PR_CLARIFY_REPLIES PR_EXTRA_LABELS PR_CONDITIONAL_CLARIFY_HEAD <<<"$state"
+    PR_ACTIVE_CLARIFY_ROLE PR_CLARIFY_REPLIES PR_EXTRA_LABELS PR_CONDITIONAL_CLARIFY_HEAD \
+    PR_PREVIOUS_BASE <<<"$state"
 }
 
 checkpoint() {
@@ -39,34 +40,33 @@ reviewer_session() {
 }
 
 run_pr_verdict() {  # PR, review | acceptance
-  local pr="$1" mode="$2" head="$PR_HEAD" attempt=1 rc=0 verdict='none' live resume='' previous=''
-  local context="Review the pinned head $head against base $PR_BASE. Inspect $PR_BASE...$head. If the pinned commit is unavailable, stop without posting a verdict. Include exactly '**Head:** $head' in the verdict comment."
+  local pr="$1" mode="$2" head="$PR_HEAD" base="$PR_BASE" attempt=1 rc=0 verdict='none' live resume='' previous='' previous_base=''
+  local context=""
   if [ "$mode" = acceptance ]; then
-    context="$context Engineer's approval and evidence for this revision are in comment $PR_ENGINEER_ID (gh api repos/:owner/:repo/issues/comments/$PR_ENGINEER_ID). Walk the user workflow and reference that evidence where applicable."
+    context="Review the pinned head $head against base $base. Inspect $base...$head. If the pinned commit is unavailable, stop without posting a verdict. Include exactly '**Head:** $head' in the verdict comment. Engineer's approval and evidence for this revision are in comment $PR_ENGINEER_ID (gh api repos/:owner/:repo/issues/comments/$PR_ENGINEER_ID). Walk the user workflow and reference that evidence where applicable."
   elif [ -n "$PR_PREVIOUS_HEAD" ] && [ "$PR_PREVIOUS_HEAD" != "$head" ]; then
     previous="$PR_PREVIOUS_HEAD"
+    previous_base="$PR_PREVIOUS_BASE"
     if [ "${SPACORY_REVIEWER_RESUME:-0}" = 1 ]; then
       resume="$(reviewer_session "$pr" "$previous")" || resume=''
     fi
-    context="$context This is a re-review. Previous head: $PR_PREVIOUS_HEAD. Inspect the changes between those SHAs, outstanding blocking findings from comment $PR_PREVIOUS_ID (gh api repos/:owner/:repo/issues/comments/$PR_PREVIOUS_ID), and regressions introduced by the fix. If the previous revision cannot be compared safely, review the full PR."
-  else
-    context="$context Review the full PR."
+    context="Previous head: $PR_PREVIOUS_HEAD. Start with the outstanding findings in comment $PR_PREVIOUS_ID (gh api repos/:owner/:repo/issues/comments/$PR_PREVIOUS_ID --jq .body) and the pinned range supplied by the runner."
   fi
 
   if [ "$mode" = review ]; then
     node "$SCRIPT_DIR/usage.mjs" track-eligible "$pr" || true
   fi
   while :; do
-    checkpoint "$pr" "$mode" "$head"
+    SPACORY_AGENT_BASE="$base" checkpoint "$pr" "$mode" "$head"
     move_pr "$pr" reviewing
     live="$(pr_head_sha "$pr")"
     [ "$live" = "$head" ] || return 0
     rc=0
     if [ "$mode" = review ]; then
-      SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$PR_BASE" SPACORY_AGENT_PREVIOUS_HEAD="$previous" SPACORY_AGENT_RESUME_ID="$resume" \
+      SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$base" SPACORY_AGENT_PREVIOUS_HEAD="$previous" SPACORY_AGENT_PREVIOUS_BASE="$previous_base" SPACORY_AGENT_RESUME_ID="$resume" \
         run_engineer review "$pr" "$context" || rc=$?
     else
-      SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$PR_BASE" run_product acceptance "$pr" "$context" || rc=$?
+      SPACORY_AGENT_HEAD="$head" SPACORY_AGENT_BASE="$base" run_product acceptance "$pr" "$context" || rc=$?
     fi
     read_pr "$pr"
     [ "$PR_ELIGIBLE" = true ] && [ "$PR_HEAD" = "$head" ] && [ "$PR_STAGE" = reviewing ] || return 0
