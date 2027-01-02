@@ -47,6 +47,7 @@ and [Chrome API changes](https://developer.chrome.com/docs/ai/webmcp/updates).
 | `update_stair` | `{ stairId, kind, value?, end?, index?, dimension?, planVersion }` | The staircase as `object` after the requested Properties edit. |
 | `remove_plan_object` | `{ type, objectId, planVersion }` | The removed `objectId`. Set `type` to `fixture`, `label`, `cabinet`, `stair` or `outline`. |
 | `undo`, `redo` | `{ planVersion }` | The applied history `action` and new plan version. Applies to the shared history of tool and manual edits. |
+| `set_grid_spacing` | `{ gridSizeCm, planVersion }` | The applied spacing (5, 10, or 20 cm) and new plan version. Existing geometry stays in place. Wall and opening tools take exact coordinates independently of the editor grid. |
 | `fit_view` | `{ planVersion }` | The fitted viewport `view` with scale and CSS pixel translation. Plan geometry and its version stay the same. |
 | `export_plan_data` | `{ format, wallLengths?, roomAreas? }` | Export `text`, `filename` and `mediaType`. SVG also returns `widthCm` and `heightCm`. |
 

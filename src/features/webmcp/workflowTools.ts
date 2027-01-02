@@ -1,5 +1,10 @@
 import { exportFilenameBase, serializePlan } from "@app/io";
-import { AUTOSAVE_FAILURE, AUTOSAVE_RETRY, useApp } from "@app/store";
+import {
+  AUTOSAVE_FAILURE,
+  AUTOSAVE_RETRY,
+  GRID_SPACINGS_CM,
+  useApp,
+} from "@app/store";
 import { renderPlanSvg } from "@ui/planImage";
 import { createPlanLabelMeasurer } from "@ui/planLabelMeasurer";
 import { editTool, hasOnlyKeys, isObject, type PlanTool } from "./toolContract";
@@ -63,6 +68,25 @@ function historyTool(name: "undo" | "redo") {
 export const workflowTools: PlanTool[] = [
   historyTool("undo"),
   historyTool("redo"),
+  editTool(
+    {
+      name: "set_grid_spacing",
+      description:
+        "Set the active plan's grid spacing in centimeters without moving existing geometry. Wall and opening tools take exact coordinates independently of the editor grid.",
+      execute(input) {
+        if (
+          !isObject(input) ||
+          !hasOnlyKeys(input, ["gridSizeCm"]) ||
+          typeof input.gridSizeCm !== "number"
+        )
+          return { ok: false, error: "Provide gridSizeCm as a number." };
+        const result = useApp.getState().setGridSize(input.gridSizeCm);
+        return result.ok ? { ...result, gridSizeCm: input.gridSizeCm } : result;
+      },
+    },
+    { gridSizeCm: { type: "number", enum: GRID_SPACINGS_CM } },
+    ["gridSizeCm"],
+  ),
   editTool(
     {
       name: "fit_view",

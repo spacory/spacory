@@ -25,7 +25,10 @@ connected room structures.
   Shower, Cooktop, and Electrical unit.
   The icon next to each menu activates its last-chosen tool.
 - 🧱 **Walls** — click-to-chain or drag to draw, with grid snapping and
-  thickness presets (10 / 15 / 30 cm or 4½″ / 6½″ / 12″) and custom overall thickness
+  thickness presets (10 / 15 / 30 cm or 4½″ / 6½″ / 12″) and custom overall thickness.
+  Hold Alt when starting a wall or opening placement, or tap **Skip grid for next
+  placement** in the drawing toolbar. The bypass lasts for one tap or drag.
+  Wall endpoints still snap together to close rooms.
 - **Outlines** — choose **Outline** and click or tap to add grid-snapped
   points for features such as a rug, platform, terrace, or path. Return to
   the first point or choose **Close outline** to close the shape. Press Esc
@@ -141,7 +144,9 @@ connected room structures.
   Default export filenames use `floor-plan`.
 - 🧭 **Canvas** — pan with Space+drag, right-drag, scroll, two fingers, or the
   Pan tool. Zoom with pinch, Cmd/Ctrl+wheel, or the zoom buttons. **Fit** frames
-  the plan within the full canvas with a small margin around it.
+  the plan within the full canvas with a small margin around it. Set **Grid
+  spacing** in the application menu to change the grid and the default arrow-key
+  nudge step. The spacing follows the plan through reload and JSON export.
 - 🎨 **Theming** — dark / light / system, via CSS variables
 - 📱 **Touch controls** — drawing tools center on phones and wrap as needed.
   Fit, Undo, and Redo sit at the bottom left, and project actions sit at the
@@ -200,6 +205,7 @@ to draw the plan from scratch, revise it, and verify the SVG and PNG exports.
 | `Delete` / `Backspace` | Remove the selection |
 | `[` / `]` | Decrease / increase thickness for wall-only selections |
 | `H` / `S` | Toggle selected door hinge / swing |
+| Alt + click / drag | Begin a wall or opening placement with grid snapping bypassed for that gesture |
 | Arrows | Nudge selected walls, labels, fixtures, outlines, or a junction (Shift = ×10, Alt = raw 1 unit) |
 
 ---

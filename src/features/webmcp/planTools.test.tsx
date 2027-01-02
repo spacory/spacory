@@ -123,6 +123,7 @@ const toolNames = [
   "update_stair",
   "undo",
   "redo",
+  "set_grid_spacing",
   "fit_view",
   "export_plan_data",
   "get_rooms",
@@ -146,6 +147,33 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   Reflect.deleteProperty(document, "modelContext");
+});
+
+it("changes the grid spacing through WebMCP while retaining exact wall coordinates", () => {
+  const { callWithSchemaCheck: call, registered } = installBrowserContext();
+  render(<App />);
+  const { planVersion } = call("add_wall", wall) as { planVersion: string };
+
+  expect(
+    call("set_grid_spacing", { gridSizeCm: 5, planVersion }),
+  ).toMatchObject({
+    ok: true,
+    gridSizeCm: 5,
+  });
+  const result = call("get_plan", {}) as { planVersion: string };
+  expect(result).toMatchObject({
+    plan: { meta: { gridSize: 5 }, walls: [wall] },
+  });
+  expect(
+    registered.get("set_grid_spacing")!.execute({
+      gridSizeCm: 0,
+      planVersion: result.planVersion,
+    }),
+  ).toMatchObject({ ok: false });
+  expect(call("undo", { planVersion: result.planVersion })).toMatchObject({
+    ok: true,
+  });
+  expect(useApp.getState().plan.meta.gridSize).toBe(20);
 });
 
 it("renders the editor when WebMCP is absent", () => {

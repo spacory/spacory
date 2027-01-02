@@ -241,6 +241,112 @@ describe("FloorPlan touch gestures", () => {
       );
     });
 
+  it("uses the chosen spacing for the grid, wall placement and nudging", () => {
+    const plan = createInitialPlan();
+    plan.meta.gridSize = 25;
+    plan.meta.measurementSystem = "imperial";
+    setupEditor({ plan });
+    act(() => useApp.getState().setCanvasSize({ width: 800, height: 600 }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    const spacing = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Grid spacing",
+    });
+    expect(spacing.selectedOptions[0].textContent).toBe("0′ 9.8″");
+    fireEvent.change(spacing, { target: { value: "5" } });
+    expect(spacing.selectedOptions[0].textContent).toBe("0′ 2″");
+    expect(
+      canvas.querySelector('[data-layer="grid"] line[x1="5"][x2="5"]'),
+    ).not.toBeNull();
+
+    down(1, 104, 104);
+    move(1, 306, 104);
+    up(1, 306, 104);
+    expect(walls()[0]).toMatchObject({
+      a: { x: 105, y: 105 },
+      b: { x: 305, y: 105 },
+    });
+
+    act(() => {
+      const state = useApp.getState();
+      state.setTool("select");
+      state.selectWall(walls()[0].id);
+    });
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    const moved = walls()[0];
+    expect(moved.a.y).toBe(110);
+    fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
+      target: { value: "10" },
+    });
+    expect(walls()[0]).toEqual(moved);
+    const saved = loadPersistedHistory()!.present;
+    expect(saved.meta.gridSize).toBe(10);
+    expect(parsePlan(serializePlan(saved)).meta.gridSize).toBe(10);
+  });
+
+  it("bypasses the grid for one touch drag and closes an off-grid room", () => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(103, 107, 303, 107, "top"),
+      wall(303, 107, 303, 307, "right"),
+      wall(303, 307, 103, 307, "bottom"),
+    ];
+    setupEditor({ plan });
+    const bypass = screen.getByRole("button", {
+      name: "Skip grid for next placement",
+    });
+    fireEvent.click(bypass);
+    expect(bypass.getAttribute("aria-pressed")).toBe("true");
+    down(1, 106, 305);
+    move(1, 103, 110);
+    up(1, 103, 110);
+
+    expect(detectRooms(walls())).toHaveLength(1);
+    expect(bypass.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(bypass);
+    down(2, 407, 407);
+    move(2, 607, 407);
+    up(2, 607, 407);
+    expect(walls()[4]).toMatchObject({
+      a: { x: 407, y: 407 },
+      b: { x: 607, y: 407 },
+    });
+    down(3, 407, 507);
+    move(3, 607, 507);
+    up(3, 607, 507);
+    expect(walls()[5]).toMatchObject({
+      a: { x: 400, y: 500 },
+      b: { x: 600, y: 500 },
+    });
+  });
+
+  it("bypasses opening offset snapping with Alt at the start of a drag", async () => {
+    const plan = createInitialPlan();
+    plan.meta.gridSize = 5;
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    setup({ tool: "window", plan });
+
+    down(1, 43, 100, { pointerType: "mouse", altKey: true });
+    move(1, 137, 100, { pointerType: "mouse" });
+    up(1, 137, 100, "mouse");
+    await finishOpeningSave();
+    expect(useApp.getState().plan.items[0].wallAttach).toMatchObject({
+      offset: 43,
+      length: 94,
+    });
+
+    down(2, 203, 100);
+    move(2, 297, 100);
+    up(2, 297, 100);
+    await finishOpeningSave();
+    expect(useApp.getState().plan.items[1].wallAttach).toMatchObject({
+      offset: 205,
+      length: 90,
+    });
+  });
+
   it.each([
     "two clicks",
     "drag",
@@ -4128,6 +4234,40 @@ describe("FloorPlan touch gestures", () => {
         ?.getAttribute("points"),
     ).toBe("100,100 300,100 300,300 120,100 100,140");
     expect(loadPersistedHistory()?.past).toHaveLength(1);
+  });
+
+  it("closes an outline at its marked start after changing grid spacing", () => {
+    const plan = createInitialPlan();
+    plan.meta.gridSize = 5;
+    setupEditor({ tool: "outline", plan });
+    const tap = (x: number, y: number) => {
+      down(1, x, y, { pointerType: "mouse" });
+      up(1, x, y, "mouse");
+    };
+
+    tap(105, 105);
+    tap(300, 100);
+    tap(300, 300);
+    fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
+      target: { value: "20" },
+    });
+
+    move(1, 105, 105, { pointerType: "mouse", buttons: 0 });
+    const guide = canvas.querySelector('[data-layer="outline-draft"] line');
+    expect(guide?.getAttribute("x2")).toBe("105");
+    expect(guide?.getAttribute("y2")).toBe("105");
+    tap(105, 105);
+    expect(useApp.getState().plan.outdoorOutlines).toMatchObject([
+      {
+        closed: true,
+        points: [
+          { x: 105, y: 105 },
+          { x: 300, y: 100 },
+          { x: 300, y: 300 },
+        ],
+      },
+    ]);
   });
 
   it("offers a touch action to close a valid outline at low zoom", () => {

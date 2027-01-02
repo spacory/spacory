@@ -77,6 +77,7 @@ import {
   OUTLINE_STROKE_WIDTH,
   OUTLINE_VERTEX_RADIUS_PX,
   outlineIntersectsRect,
+  outlineVertexRadius,
   pickOutlineVertex,
   sameOutlinePoint,
 } from "@geometry/outlines";
@@ -95,7 +96,12 @@ import {
   type Room,
   resolveRoomNames,
 } from "@geometry/rooms";
-import { applyInverseViewTransform, snapToGrid } from "@geometry/snap";
+import {
+  applyInverseViewTransform,
+  snapGridOffset,
+  snapToGrid,
+  snapWallPlacement,
+} from "@geometry/snap";
 import {
   pickStairDrawStart,
   previewStairDraw,
@@ -360,6 +366,22 @@ export function FloorPlan() {
     () => isValidOutline(outlineDraft, true),
     [outlineDraft],
   );
+  const outlinePlacementPoint = (world: Point) => {
+    const gridSize = plan.meta.gridSize;
+    if (canCloseOutlineDraft) {
+      // A spacing change can leave the marked start outside the current grid.
+      const start = outlineDraft[0];
+      const radius = outlineVertexRadius(
+        outlineDraft,
+        0,
+        false,
+        Math.min(OUTLINE_VERTEX_RADIUS_PX / view.scale, gridSize / 2),
+      );
+      if (Math.hypot(world.x - start.x, world.y - start.y) <= radius)
+        return start;
+    }
+    return snapToGrid(world, gridSize);
+  };
   const selectedOutlines = useApp((s) => s.selectedOutlines);
   const selectedStairs = useApp((s) => s.selectedStairs);
   const selectedCabinets = useApp((s) => s.selectedCabinets);
@@ -414,6 +436,9 @@ export function FloorPlan() {
 
   const [drawingWall, setDrawingWall] = useState<Point | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
+  const [placementAlt, setPlacementAlt] = useState(false);
+  const bypassNextGridSnap = useApp((s) => s.bypassNextGridSnap);
+  const placementBypass = useRef<boolean | null>(null);
   const clearOutlinePress = useCallback(() => {
     outlinePressRef.current = null;
     setOutlinePreview(undefined);
@@ -492,6 +517,8 @@ export function FloorPlan() {
     setMovingEndpoint(null);
     setDrawingWall(null);
     setCursor(null);
+    placementBypass.current = null;
+    if (state.bypassNextGridSnap) state.setBypassNextGridSnap(false);
     if (openingSaveFrame.current === null) setOpening(null);
     setDragging(false);
     if (state.marquee) setMarquee(null);
@@ -576,6 +603,7 @@ export function FloorPlan() {
     };
 
     const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Alt") setPlacementAlt(true);
       // A disabled dialog button can leave keyboard focus on the document.
       // Keep canvas shortcuts suspended for the entire modal session.
       if (document.querySelector("dialog[open]")) return;
@@ -679,6 +707,7 @@ export function FloorPlan() {
       setSpacePressed(false);
     };
     const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Alt") setPlacementAlt(false);
       if (e.code !== "Space" && e.key !== " ") return;
       if (usedSpaceToPan.current) e.preventDefault();
       releaseSpace();
@@ -687,6 +716,7 @@ export function FloorPlan() {
     window.addEventListener("keyup", onKeyUp, true);
     const onBlur = () => {
       releaseSpace();
+      setPlacementAlt(false);
       const state = useApp.getState();
       if (pointers.current.size) {
         const surface = svgRef.current;
@@ -1013,6 +1043,24 @@ export function FloorPlan() {
       ref: press.handle,
       target: press.snap ? snapToGrid(target, plan.meta.gridSize) : target,
     } as const;
+  };
+
+  const wallPlacement = (world: Point, bypass: boolean) =>
+    snapWallPlacement(
+      world,
+      plan.walls,
+      plan.meta.gridSize,
+      view.scale,
+      bypass,
+    );
+
+  const beginPlacement = (altKey: boolean) => {
+    const state = useApp.getState();
+    const bypass = altKey || state.bypassNextGridSnap;
+    placementBypass.current = bypass;
+    setPlacementAlt(altKey);
+    if (state.bypassNextGridSnap) state.setBypassNextGridSnap(false);
+    return bypass;
   };
 
   const onPointerDown: React.PointerEventHandler<SVGSVGElement> = (e) => {
@@ -1511,8 +1559,8 @@ export function FloorPlan() {
       return;
     }
 
-    if (tool === "wall") {
-      const snapped = snapToGrid(world, plan.meta.gridSize);
+    if (tool === "wall" && e.button === 0) {
+      const snapped = wallPlacement(world, beginPlacement(e.altKey));
       if (drawingWall) {
         addWall({
           a: drawingWall,
@@ -1525,13 +1573,18 @@ export function FloorPlan() {
       return;
     }
 
-    if (isOpeningType(tool)) {
+    if (isOpeningType(tool) && e.button === 0) {
       if (openingSaveFrame.current !== null) return;
       const near = findNearestWall(world, plan.walls, 30); // 30 units tolerance
       if (!near) return; // click ignored if not near any wall
-      const startOffset =
-        Math.round(near.offset / plan.meta.gridSize) * plan.meta.gridSize;
-      if (!opening || !plan.walls.includes(opening.host)) {
+      const continuing = opening && plan.walls.includes(opening.host);
+      if (continuing && opening.host !== near.wall) return;
+      const startOffset = snapGridOffset(
+        near.offset,
+        plan.meta.gridSize,
+        beginPlacement(e.altKey),
+      );
+      if (!continuing) {
         setOpening({
           type: tool,
           host: near.wall,
@@ -1542,7 +1595,6 @@ export function FloorPlan() {
       } else {
         // finalize (click-click): clamp up to the minimum width, so a second
         // click at (or near) the start still produces a real opening.
-        if (opening.host !== near.wall) return; // force same wall for now
         const offset = Math.min(opening.startOffset, startOffset);
         const length = Math.max(
           MIN_OPENING_WIDTH,
@@ -1642,6 +1694,7 @@ export function FloorPlan() {
       return;
     }
     setCursor(world);
+    setPlacementAlt(e.altKey);
     const outlinePress = outlinePressRef.current;
     if (outlinePress?.pointerId === e.pointerId && "outline" in outlinePress) {
       if (outlinePress.outline === selectedOutline && e.buttons === 1) {
@@ -1683,6 +1736,7 @@ export function FloorPlan() {
     if (
       e.buttons === 1 &&
       previous &&
+      placementBypass.current !== null &&
       ((tool === "wall" && drawingWall) || (isOpeningType(tool) && opening))
     ) {
       setDragging(true);
@@ -1745,8 +1799,11 @@ export function FloorPlan() {
     if (opening && isOpeningType(tool)) {
       const near = findNearestWall(world, plan.walls, 30);
       if (near?.wall !== opening.host) return;
-      const next =
-        Math.round(near.offset / plan.meta.gridSize) * plan.meta.gridSize;
+      const next = snapGridOffset(
+        near.offset,
+        plan.meta.gridSize,
+        placementBypass.current ?? (e.altKey || bypassNextGridSnap),
+      );
       if (openingSaveFrame.current === null)
         setOpening({ ...opening, currentOffset: next });
     }
@@ -1781,6 +1838,9 @@ export function FloorPlan() {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     if (wasMultiTouch || finishPan(e.pointerId)) return;
+    const bypassPlacement = placementBypass.current;
+    placementBypass.current = null;
+    setPlacementAlt(e.altKey);
     if (cabinets.release(e.pointerId, toWorld(e.clientX, e.clientY))) return;
     const stairPress = stairPressRef.current;
     if (stairPress?.pointerId === e.pointerId) {
@@ -1836,7 +1896,7 @@ export function FloorPlan() {
         ) <= TAP_THRESHOLD
       ) {
         const world = toWorld(e.clientX, e.clientY);
-        const point = snapToGrid(world, plan.meta.gridSize);
+        const point = outlinePlacementPoint(world);
         if (canCloseOutlineDraft && sameOutlinePoint(point, outlineDraft[0]))
           state.finishOutline(true);
         else state.addOutlinePoint(point);
@@ -1894,7 +1954,7 @@ export function FloorPlan() {
     }
     if (dragging && drawingWall && tool === "wall") {
       const world = toWorld(e.clientX, e.clientY);
-      const snapped = snapToGrid(world, plan.meta.gridSize);
+      const snapped = wallPlacement(world, bypassPlacement ?? false);
       addWall({
         a: drawingWall,
         b: snapped,
@@ -2092,9 +2152,7 @@ export function FloorPlan() {
     const last = outlineDraft.at(-1);
     if (tool !== "outline" || !last) return null;
     const next =
-      outlineCursor && !isPanning
-        ? snapToGrid(outlineCursor, plan.meta.gridSize)
-        : null;
+      outlineCursor && !isPanning ? outlinePlacementPoint(outlineCursor) : null;
     return (
       <g
         data-layer="outline-draft"
@@ -2129,7 +2187,10 @@ export function FloorPlan() {
 
   const wallPreview = (() => {
     if (tool !== "wall" || !drawingWall || !cursor) return null;
-    const snapped = snapToGrid(cursor, plan.meta.gridSize);
+    const snapped = wallPlacement(
+      cursor,
+      placementBypass.current ?? (placementAlt || bypassNextGridSnap),
+    );
     return (
       <line
         x1={drawingWall.x}

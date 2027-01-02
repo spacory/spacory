@@ -1,3 +1,5 @@
+import { formatSystemLength } from "@app/format";
+import { GRID_SPACINGS_CM, useApp } from "@app/store";
 import { ICON_SIZE } from "@ui/constants";
 import { Popover } from "@ui/Popover";
 import { Ellipsis } from "lucide-react";
@@ -8,6 +10,23 @@ import { ThemeSwitch } from "./ThemeSwitch";
 
 export function ApplicationMenu() {
   const [open, setOpen] = useState(false);
+  const { gridSize, measurementSystem } = useApp((s) => s.plan.meta);
+  const setGridSize = useApp((s) => s.setGridSize);
+  const busy = useApp(
+    (s) => s.hasCanvasPointer || !!s.pendingOpeningHistoryActions,
+  );
+  const spacings = [...new Set([gridSize, ...GRID_SPACINGS_CM])].sort(
+    (a, b) => a - b,
+  );
+  const spacingLabel = (spacing: number) =>
+    formatSystemLength(spacing, measurementSystem, "exact");
+  const markCustomSpacing =
+    measurementSystem === "imperial" &&
+    !GRID_SPACINGS_CM.some((preset) => preset === gridSize) &&
+    GRID_SPACINGS_CM.some(
+      (preset) => spacingLabel(preset) === spacingLabel(gridSize),
+    );
+
   return (
     <Popover
       label="Application menu"
@@ -25,6 +44,25 @@ export function ApplicationMenu() {
         <div>
           <p>Measurement system</p>
           <MeasurementSystemSwitch />
+        </div>
+        <div>
+          <label>
+            Grid spacing{" "}
+            <select
+              disabled={busy}
+              value={gridSize}
+              onChange={(event) =>
+                setGridSize(Number(event.currentTarget.value))
+              }
+            >
+              {spacings.map((spacing) => (
+                <option key={spacing} value={spacing}>
+                  {spacingLabel(spacing)}
+                  {markCustomSpacing && spacing === gridSize && " (Custom)"}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
       </section>
       <nav aria-label="Project links" className={styles.links}>

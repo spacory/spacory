@@ -139,6 +139,8 @@ import {
   type ViewState,
 } from "./viewport";
 
+export const GRID_SPACINGS_CM = [5, 10, 20] as const;
+
 export type Tool =
   | "select"
   | "wall"
@@ -190,6 +192,11 @@ interface AppState {
   isPanning: boolean;
   setTool: (t: Tool) => void;
   setMeasurementSystem: (system: MeasurementSystem) => void;
+  setGridSize: (
+    gridSize: number,
+  ) => { ok: true } | { ok: false; error: string };
+  bypassNextGridSnap: boolean;
+  setBypassNextGridSnap: (bypass: boolean) => void;
   addWall: (
     wall: Omit<Wall, "id"> & { id?: string },
   ) => { ok: true; wallId: string } | { ok: false; error: string };
@@ -1442,6 +1449,7 @@ function replacePlanState(state: AppState): Partial<AppState> {
     wallLengthEdit: null,
     openingEditError: null,
     projectRevision: state.projectRevision + 1,
+    bypassNextGridSnap: false,
     outlineDraft: [],
     stairDraw: null,
     currentWallThickness: drawingThickness(
@@ -1519,6 +1527,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({
       ...selection,
       tool,
+      bypassNextGridSnap: false,
       marquee: null,
       outlineDraft: [],
       // Stairs can resume from their previous point after switching back.
@@ -1854,6 +1863,43 @@ export const useApp = create<AppState>((set, get) => ({
               candidate === outline ? { ...outline, points } : candidate,
             ),
             meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+          },
+          state,
+        ),
+      )
+    )
+      return saveError();
+    return { ok: true };
+  },
+  bypassNextGridSnap: false,
+  setBypassNextGridSnap: (bypassNextGridSnap) => set({ bypassNextGridSnap }),
+  setGridSize: (gridSize) => {
+    const state = get();
+    if (gridSize === state.plan.meta.gridSize) return { ok: true };
+    if (!GRID_SPACINGS_CM.some((spacing) => spacing === gridSize)) {
+      return { ok: false, error: "Choose a grid spacing of 5, 10, or 20 cm." };
+    }
+    if (
+      state.hasCanvasPointer ||
+      state.liveDragItems ||
+      state.pendingOpeningHistoryActions
+    ) {
+      return {
+        ok: false,
+        error: "Finish the current canvas gesture and try again.",
+      };
+    }
+    const { plan } = state;
+    if (
+      !applyCommit(
+        commit(
+          {
+            ...plan,
+            meta: {
+              ...plan.meta,
+              gridSize,
+              updatedAt: new Date().toISOString(),
+            },
           },
           state,
         ),

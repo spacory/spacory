@@ -1,4 +1,4 @@
-import { FIXTURE_TYPES } from "@app/schema";
+import { FIXTURE_TYPES, isOpeningType } from "@app/schema";
 import { type Tool, useApp } from "@app/store";
 import { FIXTURES } from "@geometry/fixtures";
 import { IconButton } from "@ui/Button";
@@ -11,6 +11,7 @@ import {
   createLucideIcon,
   DoorOpen,
   Grid2x2,
+  Grid2x2X,
   Hand,
   MousePointer2,
   Route,
@@ -127,6 +128,10 @@ function ToolPicker({ label, tools }: { label: string; tools: ToolFamily }) {
 }
 
 export function DrawingTools() {
+  const tool = useApp((s) => s.tool);
+  const bypass = useApp((s) => s.bypassNextGridSnap);
+  const setBypass = useApp((s) => s.setBypassNextGridSnap);
+  const hasCanvasPointer = useApp((s) => s.hasCanvasPointer);
   return (
     <div className={styles.drawingTools}>
       <div className={styles.editorTools}>
@@ -141,6 +146,16 @@ export function DrawingTools() {
             <ToolPicker label="Fixtures" tools={fixtureTools} />
 
             <ToolButton tool="label" label="Label" icon={Type} />
+            {(tool === "wall" || isOpeningType(tool)) && (
+              <IconButton
+                label="Skip grid for next placement"
+                aria-pressed={bypass}
+                disabled={hasCanvasPointer}
+                onClick={() => setBypass(!bypass)}
+              >
+                <Grid2x2X size={ICON_SIZE} />
+              </IconButton>
+            )}
           </FloatingBar>
           <HintBar />
         </div>

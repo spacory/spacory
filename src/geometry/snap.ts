@@ -1,4 +1,28 @@
-import type { Point } from "@app/schema";
+import type { Point, Wall } from "@app/schema";
+import { pickAnyWallEndpoint } from "./connectivity";
+
+export function snapGridOffset(
+  offset: number,
+  grid: number,
+  bypass: boolean,
+): number {
+  return bypass ? offset : Math.round(offset / grid) * grid;
+}
+
+export function snapWallPlacement(
+  point: Point,
+  walls: Wall[],
+  grid: number,
+  scale: number,
+  bypass: boolean,
+): Point {
+  const pick = pickAnyWallEndpoint(walls, point, Math.min(8 / scale, grid / 2));
+  if (pick.kind === "hit") {
+    const { wallId, end } = pick.ref;
+    return walls.find((wall) => wall.id === wallId)![end];
+  }
+  return bypass ? point : snapToGrid(point, grid);
+}
 
 export function snapToGrid(p: Point, grid: number): Point {
   return { x: Math.round(p.x / grid) * grid, y: Math.round(p.y / grid) * grid };
