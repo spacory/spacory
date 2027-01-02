@@ -1,17 +1,22 @@
 import { formatSystemLength } from "@app/format";
 import { GRID_SPACINGS_CM, useApp } from "@app/store";
+import { Button } from "@ui/Button";
 import { ICON_SIZE } from "@ui/constants";
+import { Menu } from "@ui/Menu";
 import { Popover } from "@ui/Popover";
 import { Ellipsis } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import styles from "./ApplicationMenu.module.css";
 import { MeasurementSystemSwitch } from "./MeasurementSystemSwitch";
 import { ThemeSwitch } from "./ThemeSwitch";
 
 export function ApplicationMenu() {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const { gridSize, measurementSystem } = useApp((s) => s.plan.meta);
   const setGridSize = useApp((s) => s.setGridSize);
+  const bypassNextGridSnap = useApp((s) => s.bypassNextGridSnap);
+  const setBypassNextGridSnap = useApp((s) => s.setBypassNextGridSnap);
   const busy = useApp(
     (s) => s.hasCanvasPointer || !!s.pendingOpeningHistoryActions,
   );
@@ -26,17 +31,22 @@ export function ApplicationMenu() {
     GRID_SPACINGS_CM.some(
       (preset) => spacingLabel(preset) === spacingLabel(gridSize),
     );
+  const optionLabel = (spacing: number) =>
+    markCustomSpacing && spacing === gridSize
+      ? `${spacingLabel(spacing)} (Custom)`
+      : spacingLabel(spacing);
 
   return (
     <Popover
       label="Application menu"
       trigger="icon"
+      triggerRef={trigger}
       triggerIcon={<Ellipsis size={ICON_SIZE} aria-hidden="true" />}
       open={open}
       onOpenChange={setOpen}
       contentClassName={styles.panel}
     >
-      <section aria-label="Settings">
+      <section aria-label="Settings" className={styles.settings}>
         <div>
           <p>Theme</p>
           <ThemeSwitch />
@@ -45,25 +55,30 @@ export function ApplicationMenu() {
           <p>Measurement system</p>
           <MeasurementSystemSwitch />
         </div>
-        <div>
-          <label>
-            Grid spacing{" "}
-            <select
-              disabled={busy}
-              value={gridSize}
-              onChange={(event) =>
-                setGridSize(Number(event.currentTarget.value))
-              }
-            >
-              {spacings.map((spacing) => (
-                <option key={spacing} value={spacing}>
-                  {spacingLabel(spacing)}
-                  {markCustomSpacing && spacing === gridSize && " (Custom)"}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
+        <Menu
+          label={`Grid spacing · ${optionLabel(gridSize)}`}
+          disabled={busy}
+          triggerClassName={styles.gridSpacing}
+          items={spacings.map((spacing) => ({
+            key: String(spacing),
+            label: optionLabel(spacing),
+            checked: spacing === gridSize,
+            onSelect: () => setGridSize(spacing),
+          }))}
+        />
+        <Button
+          variant="text"
+          className={styles.gridBypass}
+          disabled={busy}
+          aria-pressed={bypassNextGridSnap}
+          onClick={() => {
+            setBypassNextGridSnap(!bypassNextGridSnap);
+            setOpen(false);
+            trigger.current?.focus();
+          }}
+        >
+          Skip grid for next gesture
+        </Button>
       </section>
       <nav aria-label="Project links" className={styles.links}>
         <a

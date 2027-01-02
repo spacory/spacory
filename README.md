@@ -26,9 +26,11 @@ connected room structures.
   The icon next to each menu activates its last-chosen tool.
 - 🧱 **Walls** — click-to-chain or drag to draw, with grid snapping and
   thickness presets (10 / 15 / 30 cm or 4½″ / 6½″ / 12″) and custom overall thickness.
-  Hold Alt when starting a wall or opening placement, or tap **Skip grid for next
-  placement** in the drawing toolbar. The bypass lasts for one tap or drag.
-  Wall endpoints still snap together to close rooms.
+  Hold Alt to bypass the grid while placing walls, openings, outlines, or stairs,
+  or while dragging grid-snapped geometry such as a wall junction. For touch,
+  choose **Skip grid for next gesture** in the application menu next to **Grid
+  spacing**. The bypass lasts for one tap or drag. Wall endpoints still snap
+  together to close rooms.
 - **Outlines** — choose **Outline** and click or tap to add grid-snapped
   points for features such as a rug, platform, terrace, or path. Return to
   the first point or choose **Close outline** to close the shape. Press Esc
@@ -205,7 +207,7 @@ to draw the plan from scratch, revise it, and verify the SVG and PNG exports.
 | `Delete` / `Backspace` | Remove the selection |
 | `[` / `]` | Decrease / increase thickness for wall-only selections |
 | `H` / `S` | Toggle selected door hinge / swing |
-| Alt + click / drag | Begin a wall or opening placement with grid snapping bypassed for that gesture |
+| Alt + click / drag | Bypass the grid while placing or dragging grid-snapped geometry |
 | Arrows | Nudge selected walls, labels, fixtures, outlines, or a junction (Shift = ×10, Alt = raw 1 unit) |
 
 ---

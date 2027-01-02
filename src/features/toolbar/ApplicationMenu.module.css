@@ -4,6 +4,25 @@
   font-size: var(--sp-control-font-size);
 }
 
+.settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--sp-toolbar-gap);
+}
+
+.gridSpacing,
+.gridBypass {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.gridBypass[aria-pressed="true"] {
+  color: var(--sp-accent);
+  background: var(--sp-control-active-bg);
+}
+
 .panel p {
   margin: 0 0 6px;
 }

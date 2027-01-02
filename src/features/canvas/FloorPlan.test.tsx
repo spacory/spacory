@@ -228,7 +228,7 @@ describe("FloorPlan touch gestures", () => {
     id: number,
     x: number,
     y: number,
-    init?: { button?: number; buttons?: number; pointerType?: string },
+    init?: Parameters<typeof pointerEvent>[4],
   ) => fireEvent(canvas, pointerEvent("pointermove", id, x, y, init));
   const up = (id: number, x: number, y: number, pointerType?: string) =>
     fireEvent(canvas, pointerEvent("pointerup", id, x, y, { pointerType }));
@@ -249,12 +249,13 @@ describe("FloorPlan touch gestures", () => {
     act(() => useApp.getState().setCanvasSize({ width: 800, height: 600 }));
 
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    const spacing = screen.getByRole<HTMLSelectElement>("combobox", {
-      name: "Grid spacing",
-    });
-    expect(spacing.selectedOptions[0].textContent).toBe("0′ 9.8″");
-    fireEvent.change(spacing, { target: { value: "5" } });
-    expect(spacing.selectedOptions[0].textContent).toBe("0′ 2″");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Grid spacing · 0′ 9.8″" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "0′ 2″" }));
+    expect(
+      screen.getByRole("button", { name: "Grid spacing · 0′ 2″" }),
+    ).toBeTruthy();
     expect(
       canvas.querySelector('[data-layer="grid"] line[x1="5"][x2="5"]'),
     ).not.toBeNull();
@@ -276,9 +277,10 @@ describe("FloorPlan touch gestures", () => {
     const moved = walls()[0];
     expect(moved.a.y).toBe(110);
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
-      target: { value: "10" },
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Grid spacing · 0′ 2″" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "0′ 3.9″" }));
     expect(walls()[0]).toEqual(moved);
     const saved = loadPersistedHistory()!.present;
     expect(saved.meta.gridSize).toBe(10);
@@ -293,19 +295,23 @@ describe("FloorPlan touch gestures", () => {
       wall(303, 307, 103, 307, "bottom"),
     ];
     setupEditor({ plan });
-    const bypass = screen.getByRole("button", {
-      name: "Skip grid for next placement",
-    });
-    fireEvent.click(bypass);
-    expect(bypass.getAttribute("aria-pressed")).toBe("true");
+    const openBypass = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+      return screen.getByRole("button", { name: "Skip grid for next gesture" });
+    };
+    expect(
+      screen.queryByRole("button", { name: "Skip grid for next gesture" }),
+    ).toBeNull();
+    fireEvent.click(openBypass());
+    expect(useApp.getState().bypassNextGridSnap).toBe(true);
     down(1, 106, 305);
     move(1, 103, 110);
     up(1, 103, 110);
 
     expect(detectRooms(walls())).toHaveLength(1);
-    expect(bypass.getAttribute("aria-pressed")).toBe("false");
+    expect(useApp.getState().bypassNextGridSnap).toBe(false);
 
-    fireEvent.click(bypass);
+    fireEvent.click(openBypass());
     down(2, 407, 407);
     move(2, 607, 407);
     up(2, 607, 407);
@@ -319,6 +325,72 @@ describe("FloorPlan touch gestures", () => {
     expect(walls()[5]).toMatchObject({
       a: { x: 400, y: 500 },
       b: { x: 600, y: 500 },
+    });
+  });
+
+  it("updates junction snapping while Alt is pressed and released during a drag", () => {
+    setup({ tool: "select", plan: cornerPlan() });
+    down(1, 400, 0, { pointerType: "mouse" });
+    move(1, 413, 33, { pointerType: "mouse" });
+    expect(walls()[0].b).toEqual({ x: 420, y: 40 });
+
+    move(1, 413, 33, { pointerType: "mouse", altKey: true });
+    expect(walls()[0].b).toEqual({ x: 413, y: 33 });
+    expect(walls()[1].a).toEqual({ x: 413, y: 33 });
+
+    move(1, 413, 33, { pointerType: "mouse" });
+    expect(walls()[0].b).toEqual({ x: 420, y: 40 });
+    move(1, 413, 33, { pointerType: "mouse", altKey: true });
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, 413, 33, {
+        pointerType: "mouse",
+        altKey: true,
+      }),
+    );
+    expect(walls()[0].b).toEqual({ x: 413, y: 33 });
+    expect(loadPersistedHistory()?.past).toHaveLength(1);
+  });
+
+  it("previews and places an outline vertex off-grid with Alt, then snaps the next vertex", () => {
+    setup({ tool: "outline" });
+    down(1, 100, 100, { pointerType: "mouse" });
+    up(1, 100, 100, "mouse");
+    move(1, 153, 113, { pointerType: "mouse", buttons: 0, altKey: true });
+    const line = canvas.querySelector('[data-layer="outline-draft"] line');
+    expect(line?.getAttribute("x2")).toBe("153");
+    expect(line?.getAttribute("y2")).toBe("113");
+    down(1, 153, 113, { pointerType: "mouse", altKey: true });
+    up(1, 153, 113, "mouse");
+    down(1, 204, 159, { pointerType: "mouse" });
+    up(1, 204, 159, "mouse");
+
+    expect(useApp.getState().outlineDraft).toEqual([
+      { x: 100, y: 100 },
+      { x: 153, y: 113 },
+      { x: 200, y: 160 },
+    ]);
+  });
+
+  it("uses Alt pressed at the end of an opening drag for the released offset", async () => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    setup({ tool: "window", plan });
+
+    down(1, 43, 100, { pointerType: "mouse" });
+    move(1, 147, 100, { pointerType: "mouse" });
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, 147, 100, {
+        pointerType: "mouse",
+        altKey: true,
+      }),
+    );
+    await finishOpeningSave();
+
+    expect(useApp.getState().plan.items[0].wallAttach).toMatchObject({
+      offset: 40,
+      length: 107,
     });
   });
 
@@ -4249,9 +4321,10 @@ describe("FloorPlan touch gestures", () => {
     tap(300, 100);
     tap(300, 300);
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
-      target: { value: "20" },
-    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Grid spacing · 5 cm" }),
+    );
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "20 cm" }));
 
     move(1, 105, 105, { pointerType: "mouse", buttons: 0 });
     const guide = canvas.querySelector('[data-layer="outline-draft"] line');

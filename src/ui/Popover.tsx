@@ -26,6 +26,7 @@ type PopoverProps = {
   showChevron?: boolean;
   placement?: PopoverPlacement;
   triggerClassName?: string;
+  disabled?: boolean;
   contentClassName?: string;
 
   open: boolean;
@@ -47,6 +48,7 @@ export function Popover({
   showChevron = trigger === "text",
   placement = "auto",
   triggerClassName,
+  disabled,
   contentClassName,
   open,
   onOpenChange,
@@ -181,6 +183,7 @@ export function Popover({
         ref={anchorRef}
         variant={iconOnly && !showChevron ? "icon" : "text"}
         className={triggerClassName}
+        disabled={disabled}
         aria-label={label}
         aria-haspopup={role}
         aria-expanded={open}
