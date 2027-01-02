@@ -285,7 +285,7 @@ describe("FloorPlan touch gestures", () => {
     expect(parsePlan(serializePlan(saved)).meta.gridSize).toBe(10);
   });
 
-  it("bypasses the grid for one touch drag and closes an off-grid room", () => {
+  it("turns off snapping for successive touch drags and still closes an off-grid room", () => {
     const plan = createInitialPlan();
     plan.walls = [
       wall(103, 107, 303, 107, "top"),
@@ -293,23 +293,22 @@ describe("FloorPlan touch gestures", () => {
       wall(303, 307, 103, 307, "bottom"),
     ];
     setupEditor({ plan });
-    const openBypass = () => {
+    const toggleSnap = (enabled: boolean) => {
       fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-      return screen.getByRole("switch", { name: "Skip grid for next gesture" });
+      const snap = screen.getByRole<HTMLInputElement>("switch", {
+        name: "Snap to grid",
+      });
+      expect(snap.checked).toBe(enabled);
+      fireEvent.click(snap);
+      fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
     };
-    expect(
-      screen.queryByRole("switch", { name: "Skip grid for next gesture" }),
-    ).toBeNull();
-    fireEvent.click(openBypass());
-    expect(useApp.getState().bypassNextGridSnap).toBe(true);
+    toggleSnap(true);
     down(1, 106, 305);
     move(1, 103, 110);
     up(1, 103, 110);
 
     expect(detectRooms(walls())).toHaveLength(1);
-    expect(useApp.getState().bypassNextGridSnap).toBe(false);
 
-    fireEvent.click(openBypass());
     down(2, 407, 407);
     move(2, 607, 407);
     up(2, 607, 407);
@@ -317,6 +316,7 @@ describe("FloorPlan touch gestures", () => {
       a: { x: 407, y: 407 },
       b: { x: 607, y: 407 },
     });
+    toggleSnap(false);
     down(3, 407, 507);
     move(3, 607, 507);
     up(3, 607, 507);
@@ -326,9 +326,17 @@ describe("FloorPlan touch gestures", () => {
     });
   });
 
-  it("updates junction snapping while Alt is pressed and released during a drag", () => {
+  it.each([
+    { releaseAlt: true, releaseX: 413, end: { x: 413, y: 33 } },
+    { releaseAlt: false, releaseX: 413, end: { x: 420, y: 40 } },
+    { releaseAlt: true, releaseX: 416, end: { x: 416, y: 33 } },
+  ])("uses the junction release at x=$releaseX with Alt=$releaseAlt", ({
+    releaseAlt,
+    releaseX,
+    end,
+  }) => {
     setup({ tool: "select", plan: cornerPlan() });
-    down(1, 400, 0, { pointerType: "mouse" });
+    down(1, 400, 0, { pointerType: "mouse", altKey: !releaseAlt });
     move(1, 413, 33, { pointerType: "mouse" });
     expect(walls()[0].b).toEqual({ x: 420, y: 40 });
 
@@ -336,18 +344,44 @@ describe("FloorPlan touch gestures", () => {
     expect(walls()[0].b).toEqual({ x: 413, y: 33 });
     expect(walls()[1].a).toEqual({ x: 413, y: 33 });
 
-    move(1, 413, 33, { pointerType: "mouse" });
-    expect(walls()[0].b).toEqual({ x: 420, y: 40 });
-    move(1, 413, 33, { pointerType: "mouse", altKey: true });
+    move(1, 413, 33, { pointerType: "mouse", altKey: !releaseAlt });
+    expect(walls()[0].b).toEqual(
+      releaseAlt ? { x: 420, y: 40 } : { x: 413, y: 33 },
+    );
     fireEvent(
       canvas,
-      pointerEvent("pointerup", 1, 413, 33, {
+      pointerEvent("pointerup", 1, releaseX, 33, {
         pointerType: "mouse",
-        altKey: true,
+        altKey: releaseAlt,
       }),
     );
-    expect(walls()[0].b).toEqual({ x: 413, y: 33 });
+    expect(walls()[0].b).toEqual(end);
+    expect(walls()[1].a).toEqual(end);
     expect(loadPersistedHistory()?.past).toHaveLength(1);
+  });
+
+  it.each([
+    { releaseAlt: false, endX: 248 },
+    { releaseAlt: true, endX: 276 },
+  ])("uses live Alt for the stair preview and Alt=$releaseAlt on release", ({
+    releaseAlt,
+    endX,
+  }) => {
+    setup({ tool: "stairs" });
+    down(1, 80, 120, { pointerType: "mouse", altKey: true });
+    move(1, 267, 120, { pointerType: "mouse" });
+    expect(useApp.getState().stairDraw?.target).toEqual({ x: 260, y: 120 });
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, 267, 120, {
+        pointerType: "mouse",
+        altKey: releaseAlt,
+      }),
+    );
+    expect(stairs()?.[0]).toMatchObject({
+      a: { x: 80, y: 120 },
+      b: { x: endX, y: 120 },
+    });
   });
 
   it("previews and places an outline vertex off-grid with Alt, then snaps the next vertex", () => {
@@ -1722,6 +1756,7 @@ describe("FloorPlan touch gestures", () => {
 
   afterEach(() => {
     cleanup();
+    useApp.setState({ gridSnapEnabled: true });
     for (const name of [
       "setPointerCapture",
       "releasePointerCapture",

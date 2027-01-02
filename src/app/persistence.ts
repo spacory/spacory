@@ -4,6 +4,23 @@ import { coercePlan } from "./io";
 
 export const HISTORY_STORAGE_KEY = "spacory.autosave.v1.live";
 const PREVIEW_HISTORY_STORAGE_KEY = "spacory.autosave.v1.preview";
+const GRID_SNAP_KEY = "spacory.gridSnapEnabled";
+
+export function loadGridSnapEnabled(): boolean {
+  try {
+    return localStorage.getItem(GRID_SNAP_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function saveGridSnapEnabled(enabled: boolean): void {
+  try {
+    localStorage.setItem(GRID_SNAP_KEY, String(enabled));
+  } catch {
+    // The preference still applies for this session when storage is unavailable.
+  }
+}
 
 function historyKey(): string {
   return /(?:^|\/)preview\/pr-\d+(?:\/|$)/.test(

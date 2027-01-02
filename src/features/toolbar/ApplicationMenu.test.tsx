@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { parsePlan, serializePlan } from "@app/io";
+import { loadGridSnapEnabled } from "@app/persistence";
 import { createInitialPlan } from "@app/schema";
 import { useApp } from "@app/store";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -74,6 +76,34 @@ it("dismisses on outside press and restores trigger focus on Escape", () => {
     expect(shortcut).not.toHaveBeenCalled();
   } finally {
     window.removeEventListener("keydown", shortcut);
+  }
+});
+
+it("remembers grid snapping as an editor preference across plan changes", () => {
+  const initial = useApp.getState();
+  try {
+    render(<ApplicationMenu />);
+    fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    const snap = screen.getByRole<HTMLInputElement>("switch", {
+      name: "Snap to grid",
+    });
+    expect(loadGridSnapEnabled()).toBe(true);
+    expect(snap.checked).toBe(true);
+    fireEvent.click(snap);
+    expect(loadGridSnapEnabled()).toBe(false);
+    expect(useApp.getState().plan).toBe(initial.plan);
+
+    act(() => {
+      const state = useApp.getState();
+      state.loadPlan(createInitialPlan());
+      state.setTool("outline");
+    });
+    expect(snap.checked).toBe(false);
+    fireEvent.click(snap);
+    expect(loadGridSnapEnabled()).toBe(true);
+  } finally {
+    cleanup();
+    useApp.setState(initial);
   }
 });
 

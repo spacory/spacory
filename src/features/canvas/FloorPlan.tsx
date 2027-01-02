@@ -437,8 +437,8 @@ export function FloorPlan() {
   const [drawingWall, setDrawingWall] = useState<Point | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
   const [placementAlt, setPlacementAlt] = useState(false);
-  const bypassNextGridSnap = useApp((s) => s.bypassNextGridSnap);
-  const placementBypass = useRef<boolean | null>(null);
+  const gridSnapEnabled = useApp((s) => s.gridSnapEnabled);
+  const placementStartAlt = useRef<boolean | null>(null);
   const clearOutlinePress = useCallback(() => {
     outlinePressRef.current = null;
     setOutlinePreview(undefined);
@@ -467,11 +467,7 @@ export function FloorPlan() {
     const state = useApp.getState();
     if (state.liveDragItems) state.cancelLiveDrag();
   }, []);
-  const [movingPoint, setMovingPoint] = useState<null | {
-    start: Point; // pointer position where drag began
-    last: Point; // last applied pointer position
-    snap: boolean; // snap-to-grid on this drag
-  }>(null);
+  const [junctionGrab, setJunctionGrab] = useState<Point | null>(null);
   // Dragging a single wall's endpoint (detach-from-junction). Driven by an
   // absolute target each tick (see moveWallEndpointLive), so we only need the
   // grab-time anchors, not an accumulated `last`.
@@ -513,12 +509,11 @@ export function FloorPlan() {
     fixturePress.current = null;
     setFixturePointer(null);
     selectionDrag.current = null;
-    setMovingPoint(null);
+    setJunctionGrab(null);
     setMovingEndpoint(null);
     setDrawingWall(null);
     setCursor(null);
-    placementBypass.current = null;
-    if (state.bypassNextGridSnap) state.setBypassNextGridSnap(false);
+    placementStartAlt.current = null;
     if (openingSaveFrame.current === null) setOpening(null);
     setDragging(false);
     if (state.marquee) setMarquee(null);
@@ -809,18 +804,12 @@ export function FloorPlan() {
     setOutlineCursor(null);
   };
 
-  const takeGridBypass = (altKey: boolean) => {
-    const state = useApp.getState();
-    if (state.bypassNextGridSnap) state.setBypassNextGridSnap(false);
-    return altKey || state.bypassNextGridSnap;
-  };
-
   const startSelectionDrag = (world: Point, snap: boolean, threshold = 0) => {
     const state = useApp.getState();
     selectionDrag.current = {
       start: world,
       applied: { x: 0, y: 0 },
-      snap: snap && !takeGridBypass(false),
+      snap: snap && gridSnapEnabled,
       threshold,
       usesTotalDisplacement: selectionUsesDragOrigin(state),
     };
@@ -1002,9 +991,27 @@ export function FloorPlan() {
       ref,
       startCoord,
       grabWorld,
-      snap: snap && !takeGridBypass(false),
+      snap: snap && gridSnapEnabled,
     });
     useApp.getState().beginLiveDrag();
+  };
+
+  const moveJunctionDrag = (grab: Point, world: Point, altKey: boolean) => {
+    const state = useApp.getState();
+    const { liveDragConnectionPoint: start, selectedConnectionPoint: current } =
+      state;
+    if (!state.liveDragItems || !start || !current) return;
+    const delta = { x: world.x - grab.x, y: world.y - grab.y };
+    const offset =
+      gridSnapEnabled && !altKey
+        ? snapToGrid(delta, plan.meta.gridSize)
+        : delta;
+    const target = { x: start.x + offset.x, y: start.y + offset.y };
+    if (!pointsEqual(target, current))
+      state.translateSelectedConnectionPointLive(
+        target.x - current.x,
+        target.y - current.y,
+      );
   };
 
   const outlineDragPoints = (
@@ -1069,12 +1076,17 @@ export function FloorPlan() {
       bypass,
     );
 
+  const bypassPlacementGrid = (altKey: boolean) =>
+    !gridSnapEnabled || altKey || placementStartAlt.current === true;
+
   const beginPlacement = (altKey: boolean) => {
-    const bypass = takeGridBypass(altKey);
-    placementBypass.current = bypass;
+    placementStartAlt.current = altKey;
     setPlacementAlt(altKey);
-    return bypass;
+    return altKey || !gridSnapEnabled;
   };
+
+  const stairPlacement = (world: Point, altKey: boolean) =>
+    gridSnapEnabled && !altKey ? snapToGrid(world, plan.meta.gridSize) : world;
 
   const onPointerDown: React.PointerEventHandler<SVGSVGElement> = (e) => {
     if (!svgRef.current) return;
@@ -1146,7 +1158,7 @@ export function FloorPlan() {
     if (tool === "stairs") {
       if (e.button === 0) {
         const snapped = snapToGrid(world, plan.meta.gridSize);
-        const point = beginPlacement(e.altKey) ? world : snapped;
+        const point = stairPlacement(world, e.altKey);
         const draw =
           stairDraw ??
           pickStairDrawStart(
@@ -1231,7 +1243,7 @@ export function FloorPlan() {
             handle: handle.ref,
             point: handle.dragFrom ?? handle.point,
             grabWorld: world,
-            snap: !("resize" in handle.ref) && !takeGridBypass(e.altKey),
+            snap: !("resize" in handle.ref) && gridSnapEnabled && !e.altKey,
           };
           return;
         }
@@ -1281,7 +1293,7 @@ export function FloorPlan() {
             pointerId: e.pointerId,
             client: { x: e.clientX, y: e.clientY },
             grabWorld: world,
-            snap: !takeGridBypass(e.altKey),
+            snap: gridSnapEnabled && !e.altKey,
             outline: selectedOutline,
             index,
           };
@@ -1516,11 +1528,7 @@ export function FloorPlan() {
       });
       if (hitP) {
         selectConnectionPoint(hitP);
-        setMovingPoint({
-          start: world,
-          last: world,
-          snap: !takeGridBypass(e.altKey),
-        });
+        setJunctionGrab(world);
         useApp.getState().beginLiveDrag();
         return;
       }
@@ -1687,11 +1695,7 @@ export function FloorPlan() {
         useApp
           .getState()
           .pointStairDraw(
-            previewEnd
-              ? e.altKey || placementBypass.current
-                ? world
-                : snapToGrid(world, plan.meta.gridSize)
-              : undefined,
+            previewEnd ? stairPlacement(world, e.altKey) : undefined,
           );
       } else if (e.buttons === 1) {
         const edit = moveStairEndpoint(stairPress, e);
@@ -1701,13 +1705,7 @@ export function FloorPlan() {
     }
     if (tool === "stairs") {
       if (e.pointerType !== "touch" && e.buttons === 0)
-        useApp
-          .getState()
-          .pointStairDraw(
-            e.altKey || bypassNextGridSnap
-              ? world
-              : snapToGrid(world, plan.meta.gridSize),
-          );
+        useApp.getState().pointStairDraw(stairPlacement(world, e.altKey));
       return;
     }
     setCursor(world);
@@ -1752,7 +1750,7 @@ export function FloorPlan() {
     if (
       e.buttons === 1 &&
       previous &&
-      placementBypass.current !== null &&
+      placementStartAlt.current !== null &&
       ((tool === "wall" && drawingWall) || (isOpeningType(tool) && opening))
     ) {
       setDragging(true);
@@ -1778,28 +1776,8 @@ export function FloorPlan() {
     }
 
     // start moving a connection point
-    if (e.buttons === 1 && tool === "select" && movingPoint) {
-      const state = useApp.getState();
-      if (!state.liveDragItems) return;
-      const total = {
-        x: world.x - movingPoint.start.x,
-        y: world.y - movingPoint.start.y,
-      };
-      const target =
-        movingPoint.snap && !e.altKey
-          ? snapToGrid(total, plan.meta.gridSize)
-          : total;
-      const last = {
-        x: movingPoint.start.x + target.x,
-        y: movingPoint.start.y + target.y,
-      };
-      if (!pointsEqual(last, movingPoint.last)) {
-        state.translateSelectedConnectionPointLive(
-          last.x - movingPoint.last.x,
-          last.y - movingPoint.last.y,
-        );
-        setMovingPoint({ ...movingPoint, last });
-      }
+    if (e.buttons === 1 && tool === "select" && junctionGrab) {
+      moveJunctionDrag(junctionGrab, world, e.altKey);
       return;
     }
 
@@ -1810,7 +1788,7 @@ export function FloorPlan() {
       const next = snapGridOffset(
         near.offset,
         plan.meta.gridSize,
-        e.altKey || (placementBypass.current ?? bypassNextGridSnap),
+        bypassPlacementGrid(e.altKey),
       );
       if (openingSaveFrame.current === null)
         setOpening({ ...opening, currentOffset: next });
@@ -1846,8 +1824,8 @@ export function FloorPlan() {
       e.currentTarget.releasePointerCapture(e.pointerId);
     }
     if (wasMultiTouch || finishPan(e.pointerId)) return;
-    const bypassPlacement = placementBypass.current;
-    placementBypass.current = null;
+    const bypassPlacement = bypassPlacementGrid(e.altKey);
+    placementStartAlt.current = null;
     setPlacementAlt(e.altKey);
     if (cabinets.release(e.pointerId, toWorld(e.clientX, e.clientY))) return;
     const stairPress = stairPressRef.current;
@@ -1863,10 +1841,7 @@ export function FloorPlan() {
       } else {
         const travel = stairPressTravel(stairPress, e);
         const world = toWorld(e.clientX, e.clientY);
-        const end =
-          e.altKey || bypassPlacement
-            ? world
-            : snapToGrid(world, plan.meta.gridSize);
+        const end = stairPlacement(world, e.altKey);
         const dragged =
           travel > TAP_THRESHOLD ||
           (travel >= stairPress.shortDragDistance &&
@@ -1907,10 +1882,7 @@ export function FloorPlan() {
         ) <= TAP_THRESHOLD
       ) {
         const world = toWorld(e.clientX, e.clientY);
-        const point = outlinePlacementPoint(
-          world,
-          Boolean(bypassPlacement || e.altKey),
-        );
+        const point = outlinePlacementPoint(world, bypassPlacement);
         if (canCloseOutlineDraft && sameOutlinePoint(point, outlineDraft[0]))
           state.finishOutline(true);
         else state.addOutlinePoint(point);
@@ -1968,10 +1940,7 @@ export function FloorPlan() {
     }
     if (dragging && drawingWall && tool === "wall") {
       const world = toWorld(e.clientX, e.clientY);
-      const snapped = wallPlacement(
-        world,
-        Boolean(bypassPlacement || e.altKey),
-      );
+      const snapped = wallPlacement(world, bypassPlacement);
       addWall({
         a: drawingWall,
         b: snapped,
@@ -1991,11 +1960,7 @@ export function FloorPlan() {
         const near = findNearestWall(world, plan.walls, 30);
         const endOffset =
           near?.wall === opening.host
-            ? snapGridOffset(
-                near.offset,
-                plan.meta.gridSize,
-                Boolean(bypassPlacement || e.altKey),
-              )
+            ? snapGridOffset(near.offset, plan.meta.gridSize, bypassPlacement)
             : opening.currentOffset;
         const placement = openingPlacementFromOffsets(
           opening.startOffset,
@@ -2085,19 +2050,19 @@ export function FloorPlan() {
       finishSelectionDrag();
       return;
     }
-    if ((movingPoint || movingEndpoint) && !useApp.getState().liveDragItems) {
-      setMovingPoint(null);
+    if ((junctionGrab || movingEndpoint) && !useApp.getState().liveDragItems) {
+      setJunctionGrab(null);
       setMovingEndpoint(null);
       return;
     }
-    if (movingPoint) {
-      // Same live-drag-then-commit pattern as whole-wall moves.
-      const moved =
-        movingPoint.last.x !== movingPoint.start.x ||
-        movingPoint.last.y !== movingPoint.start.y;
-      if (moved) useApp.getState().commitPlan();
-      else useApp.getState().endLiveDrag();
-      setMovingPoint(null);
+    if (junctionGrab) {
+      moveJunctionDrag(junctionGrab, toWorld(e.clientX, e.clientY), e.altKey);
+      const state = useApp.getState();
+      const { liveDragConnectionPoint: start, selectedConnectionPoint: end } =
+        state;
+      if (start && end && !pointsEqual(start, end)) state.commitPlan();
+      else state.cancelLiveDrag();
+      setJunctionGrab(null);
       return;
     }
     if (movingEndpoint) {
@@ -2182,7 +2147,7 @@ export function FloorPlan() {
       outlineCursor && !isPanning
         ? outlinePlacementPoint(
             outlineCursor,
-            placementAlt || (placementBypass.current ?? bypassNextGridSnap),
+            bypassPlacementGrid(placementAlt),
           )
         : null;
     return (
@@ -2219,10 +2184,7 @@ export function FloorPlan() {
 
   const wallPreview = (() => {
     if (tool !== "wall" || !drawingWall || !cursor) return null;
-    const snapped = wallPlacement(
-      cursor,
-      placementAlt || (placementBypass.current ?? bypassNextGridSnap),
-    );
+    const snapped = wallPlacement(cursor, bypassPlacementGrid(placementAlt));
     return (
       <line
         x1={drawingWall.x}

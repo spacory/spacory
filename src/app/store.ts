@@ -87,7 +87,12 @@ import {
   redo as redoHistory,
   undo as undoHistory,
 } from "./history";
-import { loadPersistedDraft, savePersistedHistory } from "./persistence";
+import {
+  loadGridSnapEnabled,
+  loadPersistedDraft,
+  saveGridSnapEnabled,
+  savePersistedHistory,
+} from "./persistence";
 import { newPlanId, planEntityIds, planIdAllocator } from "./planIds";
 import { isPlanLabelText } from "./planLabel";
 import { isRoomNameTooLong, MAX_ROOM_NAME_LENGTH } from "./roomName";
@@ -195,8 +200,8 @@ interface AppState {
   setGridSize: (
     gridSize: number,
   ) => { ok: true } | { ok: false; error: string };
-  bypassNextGridSnap: boolean;
-  setBypassNextGridSnap: (bypass: boolean) => void;
+  gridSnapEnabled: boolean;
+  setGridSnapEnabled: (enabled: boolean) => void;
   addWall: (
     wall: Omit<Wall, "id"> & { id?: string },
   ) => { ok: true; wallId: string } | { ok: false; error: string };
@@ -1449,7 +1454,6 @@ function replacePlanState(state: AppState): Partial<AppState> {
     wallLengthEdit: null,
     openingEditError: null,
     projectRevision: state.projectRevision + 1,
-    bypassNextGridSnap: false,
     outlineDraft: [],
     stairDraw: null,
     currentWallThickness: drawingThickness(
@@ -1527,7 +1531,6 @@ export const useApp = create<AppState>((set, get) => ({
     set({
       ...selection,
       tool,
-      bypassNextGridSnap: false,
       marquee: null,
       outlineDraft: [],
       // Stairs can resume from their previous point after switching back.
@@ -1871,8 +1874,11 @@ export const useApp = create<AppState>((set, get) => ({
       return saveError();
     return { ok: true };
   },
-  bypassNextGridSnap: false,
-  setBypassNextGridSnap: (bypassNextGridSnap) => set({ bypassNextGridSnap }),
+  gridSnapEnabled: loadGridSnapEnabled(),
+  setGridSnapEnabled: (gridSnapEnabled) => {
+    saveGridSnapEnabled(gridSnapEnabled);
+    set({ gridSnapEnabled });
+  },
   setGridSize: (gridSize) => {
     const state = get();
     if (gridSize === state.plan.meta.gridSize) return { ok: true };

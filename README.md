@@ -27,10 +27,8 @@ connected room structures.
 - 🧱 **Walls** — click-to-chain or drag to draw, with grid snapping and
   thickness presets (10 / 15 / 30 cm or 4½″ / 6½″ / 12″) and custom overall thickness.
   Hold Alt to bypass the grid while placing walls, openings, outlines, or stairs,
-  or while dragging grid-snapped geometry such as a wall junction. For touch,
-  choose **Skip grid for next gesture** in the application menu next to **Grid
-  spacing**. The bypass lasts for one tap or drag. Wall endpoints still snap
-  together to close rooms.
+  or while dragging grid-snapped geometry such as a wall junction. Wall endpoints
+  still snap together to close rooms when grid snapping is off or bypassed.
 - **Outlines** — choose **Outline** and click or tap to add grid-snapped
   points for features such as a rug, platform, terrace, or path. Return to
   the first point or choose **Close outline** to close the shape. Press Esc
@@ -149,6 +147,9 @@ connected room structures.
   the plan within the full canvas with a small margin around it. Set **Grid
   spacing** in the application menu to change the grid and the default arrow-key
   nudge step. The spacing follows the plan through reload and JSON export.
+  **Snap to grid** is on by default. Turn it off in the same menu to place or
+  drag geometry freely across multiple gestures, including on touch. The editor
+  remembers your choice across plans and reloads.
 - 🎨 **Theming** — dark / light / system, via CSS variables
 - 📱 **Touch controls** — drawing tools center on phones and wrap as needed.
   Fit, Undo, and Redo sit at the bottom left, and project actions sit at the
