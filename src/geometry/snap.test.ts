@@ -58,6 +58,20 @@ describe("snapMovedWallEndpoints", () => {
       nearFarEnd,
     );
   });
+
+  it("chooses a nearby valid endpoint when the nearer endpoint would collapse the wall", () => {
+    const farEnd = { x: 100, y: 100 };
+    const target = { x: 111, y: 100 };
+    const walls = [
+      { id: "moving", a: farEnd, b: { x: 300, y: 100 }, thickness: 10 },
+      { id: "left", a: farEnd, b: { x: 100, y: 300 }, thickness: 10 },
+      { id: "right", a: target, b: { x: 111, y: 300 }, thickness: 10 },
+    ];
+    const moving = [{ wallId: "moving", end: "b" }] as const;
+    expect(
+      snapMovedWallEndpoints({ x: 105, y: 100 }, walls, moving, 1),
+    ).toEqual(target);
+  });
 });
 
 describe("applyInverseViewTransform", () => {

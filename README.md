@@ -227,8 +227,10 @@ to draw the plan from scratch, revise it, and verify the SVG and PNG exports.
 
 ## 📚 Documentation
 
-- [Experimental WebMCP](docs/WEBMCP.md) — inspect and edit the active plan, place and move fixtures, name rooms, control history and export JSON or SVG data
-  through a compatible browser. Includes tool contracts and a room walkthrough.
+- [Experimental WebMCP](docs/WEBMCP.md) — inspect the active plan, edit walls
+  and fixtures, reconnect wall ends and junctions, name rooms, control history,
+  and export JSON or SVG data through a compatible browser. Includes tool
+  contracts and a room walkthrough.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how the app is structured, the
   data model, and how the geometry / history / persistence work.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — key design decisions and the

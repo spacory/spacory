@@ -28,8 +28,19 @@ export function snapWallPlacement(
   );
 }
 
-function wallEndpointWithin(point: Point, walls: Wall[], tolerance: number) {
-  const pick = pickAnyWallEndpoint(walls, point, tolerance);
+function wallEndpointWithin(
+  point: Point,
+  walls: Wall[],
+  tolerance: number,
+  isEligible?: (point: Point) => boolean,
+) {
+  const pick = pickAnyWallEndpoint(
+    walls,
+    point,
+    tolerance,
+    undefined,
+    isEligible,
+  );
   if (pick.kind === "hit") {
     const { wallId, end } = pick.ref;
     return walls.find((wall) => wall.id === wallId)![end];
@@ -43,22 +54,22 @@ export function snapMovedWallEndpoints(
   scale: number,
 ): Point {
   const movingEnds = new Map(moving.map(({ wallId, end }) => [wallId, end]));
-  const snapped = wallEndpointWithin(
-    point,
-    walls.filter(({ id }) => !movingEnds.has(id)),
-    WALL_ENDPOINT_REACH_PX / scale,
-  );
-  if (!snapped) return point;
-
   // Another wall may share the far end of a wall being dragged.
-  const wouldCollapse = walls.some((wall) => {
-    const end = movingEnds.get(wall.id);
-    return (
-      end !== undefined &&
-      getWallLength({ ...wall, [end]: snapped }) < MIN_WALL_LENGTH
-    );
-  });
-  return wouldCollapse ? point : snapped;
+  const farEnds = walls
+    .filter(({ id }) => movingEnds.has(id))
+    .map((wall) => (movingEnds.get(wall.id) === "a" ? wall.b : wall.a));
+  return (
+    wallEndpointWithin(
+      point,
+      walls.filter(({ id }) => !movingEnds.has(id)),
+      WALL_ENDPOINT_REACH_PX / scale,
+      (candidate) =>
+        farEnds.every(
+          (farEnd) =>
+            getWallLength({ a: candidate, b: farEnd }) >= MIN_WALL_LENGTH,
+        ),
+    ) ?? point
+  );
 }
 
 export function snapToGrid(p: Point, grid: number): Point {

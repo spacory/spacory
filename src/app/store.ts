@@ -9,6 +9,7 @@ import {
   findConnectedEndpoints,
   getConnectionPoints,
   pointsEqual,
+  setWallEndpoints,
   translateEndpoints,
   translateWallEndpoint,
   type WallEndpointRef,
@@ -206,6 +207,12 @@ interface AppState {
     wall: Omit<Wall, "id"> & { id?: string },
   ) => { ok: true; wallId: string } | { ok: false; error: string };
   moveWall: (id: string, delta: Point, coordinateLimit: number) => EditResult;
+  moveWallEndpoint: (
+    ref: WallEndpointRef,
+    target: Point,
+    scope: "endpoint" | "junction",
+    coordinateLimit: number,
+  ) => EditResult;
   removeWall: (id: string, coordinateLimit: number) => EditResult;
   outlineDraft: Point[];
   selectedOutlines: Set<string>;
@@ -828,6 +835,7 @@ function prepareCheckedWallCommit(
   plan: Plan,
   next: Plan,
   coordinateLimit: number,
+  fixedPoints?: Point[],
 ): EditResult<{ prepared: ReturnType<typeof prepareWallCommit> }> {
   const previous = new Map(plan.walls.map((wall) => [wall.id, wall]));
   const beforeNormalization = checkChangedWalls(
@@ -837,7 +845,7 @@ function prepareCheckedWallCommit(
   );
   if (!beforeNormalization.ok) return beforeNormalization;
 
-  const prepared = prepareWallCommit(next);
+  const prepared = prepareWallCommit(next, fixedPoints);
   const afterNormalization = checkChangedWalls(
     previous,
     prepared.plan.walls,
@@ -2043,6 +2051,51 @@ export const useApp = create<AppState>((set, get) => ({
       return saveError();
     return { ok: true };
   },
+  moveWallEndpoint: (ref, target, scope, coordinateLimit) => {
+    const state = get();
+    const { plan, selectedConnectionPoint } = state;
+    if (state.liveDragItems)
+      return { ok: false, error: "Finish the current drag and try again." };
+    const wall = plan.walls.find(({ id }) => id === ref.wallId);
+    if (!wall)
+      return { ok: false, error: "Call get_plan and use an existing wall ID." };
+
+    const origin = wall[ref.end];
+    if (target.x === origin.x && target.y === origin.y) return { ok: true };
+    const refs =
+      scope === "junction" ? findConnectedEndpoints(plan.walls, origin) : [ref];
+    const walls = setWallEndpoints(plan.walls, refs, target);
+    const next = {
+      ...plan,
+      walls,
+      meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+    };
+    // Keep the requested target and the affected walls' far ends in place
+    // while resolving any other pending junctions.
+    const fixedPoints = walls
+      .filter((wall, index) => wall !== plan.walls[index])
+      .flatMap(({ a, b }) => [a, b]);
+    const result = prepareCheckedWallCommit(
+      plan,
+      next,
+      coordinateLimit,
+      fixedPoints,
+    );
+    if (!result.ok) return result;
+    const heldPoint =
+      scope === "junction" &&
+      selectedConnectionPoint &&
+      pointsEqual(selectedConnectionPoint, origin)
+        ? target
+        : selectedConnectionPoint;
+    if (
+      !applyCommit(
+        commit(next, state, heldPoint, { prepared: result.prepared }),
+      )
+    )
+      return saveError();
+    return { ok: true };
+  },
   removeWall: (id, coordinateLimit) => {
     const state = get();
     const { plan } = state;
@@ -2895,6 +2948,13 @@ export const useApp = create<AppState>((set, get) => ({
       dx,
       dy,
     );
+    if (
+      walls.some(
+        (wall, index) =>
+          wall !== plan.walls[index] && getWallLength(wall) < MIN_WALL_LENGTH,
+      )
+    )
+      return;
     // Reconcile from the pre-drag snapshot (see translateSelectionLive).
     // Note: the drop-to-merge weld is not a separate step here — it falls out
     // of the data model (two walls are connected iff endpoints share a

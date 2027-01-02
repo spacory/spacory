@@ -1248,6 +1248,11 @@ after junction processing. Direct host shortening can remove an attachment
 under the editor's normal rules. Other attachments must survive, and changed
 walls must stay within the coordinate range.
 
+`move_wall_endpoint` uses one wall's endpoint to identify either the end
+itself or every end sharing its original coordinate. The requested target and
+the moved walls' far ends are fixed during junction normalization so the tool
+can reconnect walls at exact plan coordinates.
+
 Manual placement errors appear alongside the drawing tools. A rejected width
 edit is linked to its Width field while that opening is selected. If clicking
 away commits the draft and closes the field, the notice moves below the

@@ -406,6 +406,25 @@ describe("FloorPlan touch gestures", () => {
     expect(loadPersistedHistory()?.past).toHaveLength(1);
   });
 
+  it("keeps the last valid junction position when release would collapse a wall", () => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(100, 100, 300, 100, "moving"),
+      wall(300, 100, 300, 320, "connected"),
+    ];
+    setup({ tool: "select", plan });
+    const mouse = { pointerType: "mouse", altKey: true };
+
+    down(1, 300, 100, mouse);
+    move(1, 103, 100, mouse);
+    expect(walls()[0].b).toEqual({ x: 103, y: 100 });
+    fireEvent(canvas, pointerEvent("pointerup", 1, 100, 100, mouse));
+
+    expect(walls()[0].b).toEqual({ x: 103, y: 100 });
+    expect(walls()[1].a).toEqual(walls()[0].b);
+    expect(loadPersistedHistory()?.present.walls).toEqual(walls());
+  });
+
   it.each([
     { releaseAlt: false, endX: 248 },
     { releaseAlt: true, endX: 276 },

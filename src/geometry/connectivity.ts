@@ -121,13 +121,14 @@ export function pickAnyWallEndpoint(
   point: Point,
   tolerance: number,
   eps = EPS,
+  isEligible?: (point: Point) => boolean,
 ): EndpointPick {
   let best = Number.POSITIVE_INFINITY;
   let bestRefs: WallEndpointRef[] = [];
   for (const w of walls) {
     for (const end of ["a", "b"] as const) {
       const d = Math.hypot(point.x - w[end].x, point.y - w[end].y);
-      if (d > tolerance) continue;
+      if (d > tolerance || (isEligible && !isEligible(w[end]))) continue;
       if (d < best - eps) {
         best = d;
         bestRefs = [{ wallId: w.id, end }];
@@ -166,7 +167,27 @@ export function translateEndpoints(
   dx: number,
   dy: number,
 ): Wall[] {
-  if ((dx === 0 && dy === 0) || refs.length === 0) return walls;
+  if (dx === 0 && dy === 0) return walls;
+  return mapWallEndpoints(walls, refs, ({ x, y }) => ({
+    x: x + dx,
+    y: y + dy,
+  }));
+}
+
+export function setWallEndpoints(
+  walls: Wall[],
+  refs: WallEndpointRef[],
+  target: Point,
+): Wall[] {
+  return mapWallEndpoints(walls, refs, () => target);
+}
+
+function mapWallEndpoints(
+  walls: Wall[],
+  refs: WallEndpointRef[],
+  move: (point: Point) => Point,
+): Wall[] {
+  if (refs.length === 0) return walls;
   const endsByWall = new Map<string, Set<WallEndpointRef["end"]>>();
   for (const ref of refs) {
     const ends = endsByWall.get(ref.wallId) ?? new Set();
@@ -178,8 +199,8 @@ export function translateEndpoints(
     if (!ends) return w;
     return {
       ...w,
-      a: ends.has("a") ? { x: w.a.x + dx, y: w.a.y + dy } : w.a,
-      b: ends.has("b") ? { x: w.b.x + dx, y: w.b.y + dy } : w.b,
+      a: ends.has("a") ? move(w.a) : w.a,
+      b: ends.has("b") ? move(w.b) : w.b,
     };
   });
 }

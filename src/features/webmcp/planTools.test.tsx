@@ -109,6 +109,7 @@ const toolNames = [
   "update_opening",
   "remove_opening",
   "move_wall",
+  "move_wall_endpoint",
   "remove_wall",
   "add_fixture",
   "update_fixture",
@@ -1031,6 +1032,83 @@ it("reports connected wall moves, vacated seam merges and deleted attachments", 
   expect(
     canvas.querySelector('[data-layer="items"] circle')?.getAttribute("cx"),
   ).toBe("270");
+});
+
+it.each([
+  "endpoint",
+  "junction",
+])("reconnects a wall %s at an exact target through WebMCP", (scope) => {
+  const { callWithSchemaCheck: call } = installBrowserContext();
+  const plan = createInitialPlan();
+  plan.meta.gridSize = 5;
+  const moving = {
+    ...wall,
+    id: "moving",
+    a: { x: 100, y: 100 },
+    b: { x: 300, y: 100 },
+  };
+  const connected = {
+    ...wall,
+    id: "connected",
+    a: moving.b,
+    b: { x: 300, y: 320 },
+  };
+  const stationary = {
+    ...wall,
+    id: "stationary",
+    a: { x: 400.5, y: 140.25 },
+    b: { x: 550, y: 140.25 },
+  };
+  plan.walls = [moving, connected, stationary];
+  useApp.getState().loadPlan(plan);
+  render(<App />);
+  const { planVersion } = call("get_plan", {}) as { planVersion: string };
+  const input = {
+    wallId: moving.id,
+    end: "b",
+    scope,
+    planVersion,
+  };
+
+  expect(
+    call("move_wall_endpoint", {
+      ...input,
+      target: scope === "junction" ? connected.b : moving.a,
+    }),
+  ).toMatchObject({
+    ok: false,
+    error: expect.stringContaining("at least 1 cm"),
+  });
+  expect(call("get_plan", {})).toMatchObject({ planVersion, plan });
+
+  const moved = { ...moving, b: stationary.a };
+  const followed =
+    scope === "junction" ? { ...connected, a: stationary.a } : connected;
+  const result = call("move_wall_endpoint", {
+    ...input,
+    target: stationary.a,
+  }) as { planVersion: string };
+  expect(result).toMatchObject({
+    ok: true,
+    wallId: moving.id,
+    wallChanges: {
+      walls: {
+        created: [],
+        updated: scope === "junction" ? [moved, followed] : [moved],
+        removedIds: [],
+      },
+    },
+  });
+  const expectedWalls = [moved, followed, stationary];
+  expect(call("get_plan", {})).toMatchObject({
+    planVersion: result.planVersion,
+    plan: { walls: expectedWalls },
+  });
+  expect(loadPersistedHistory()?.present.walls).toEqual(expectedWalls);
+  expect(call("undo", { planVersion: result.planVersion })).toMatchObject({
+    ok: true,
+  });
+  expect(call("get_plan", {})).toMatchObject({ plan: { walls: plan.walls } });
 });
 
 it("places, edits and removes plan objects through their shared editor operations", () => {
