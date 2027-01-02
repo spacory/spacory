@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { applyInverseViewTransform, snapToGrid } from "./snap";
+import {
+  applyInverseViewTransform,
+  snapToGrid,
+  snapWallPlacement,
+} from "./snap";
 
 describe("snapToGrid", () => {
   it("rounds to the nearest grid intersection", () => {
@@ -8,6 +12,22 @@ describe("snapToGrid", () => {
   });
   it("leaves on-grid points unchanged", () => {
     expect(snapToGrid({ x: 40, y: -60 }, 20)).toEqual({ x: 40, y: -60 });
+  });
+});
+
+describe("snapWallPlacement", () => {
+  it("uses screen-space endpoint reach when bypassing a fine grid", () => {
+    const endpoint = { x: 103, y: 307 };
+    const walls = [
+      { id: "bottom", a: { x: 303, y: 307 }, b: endpoint, thickness: 10 },
+    ];
+    const point = { x: 106, y: 305 };
+    expect(snapWallPlacement(point, walls, 5, 1, true)).toEqual(endpoint);
+    expect(snapWallPlacement(point, walls, 5, 4, true)).toEqual(point);
+    expect(snapWallPlacement(point, walls, 5, 1, false)).toEqual({
+      x: 105,
+      y: 305,
+    });
   });
 });
 

@@ -285,8 +285,17 @@ describe("FloorPlan touch gestures", () => {
     expect(parsePlan(serializePlan(saved)).meta.gridSize).toBe(10);
   });
 
-  it("turns off snapping for successive touch drags and still closes an off-grid room", () => {
+  it.each([
+    { gridSize: 5, snappedStart: { x: 405, y: 505 }, snappedEndX: 605 },
+    { gridSize: 10, snappedStart: { x: 410, y: 510 }, snappedEndX: 610 },
+    { gridSize: 20, snappedStart: { x: 400, y: 500 }, snappedEndX: 600 },
+  ])("closes an off-grid room by touch at $gridSize cm with snapping off", ({
+    gridSize,
+    snappedStart,
+    snappedEndX,
+  }) => {
     const plan = createInitialPlan();
+    plan.meta.gridSize = gridSize;
     plan.walls = [
       wall(103, 107, 303, 107, "top"),
       wall(303, 107, 303, 307, "right"),
@@ -308,6 +317,10 @@ describe("FloorPlan touch gestures", () => {
     up(1, 103, 110);
 
     expect(detectRooms(walls())).toHaveLength(1);
+    expect(walls()[3]).toMatchObject({
+      a: { x: 103, y: 307 },
+      b: { x: 103, y: 107 },
+    });
 
     down(2, 407, 407);
     move(2, 607, 407);
@@ -321,8 +334,8 @@ describe("FloorPlan touch gestures", () => {
     move(3, 607, 507);
     up(3, 607, 507);
     expect(walls()[5]).toMatchObject({
-      a: { x: 400, y: 500 },
-      b: { x: 600, y: 500 },
+      a: snappedStart,
+      b: { x: snappedEndX, y: snappedStart.y },
     });
   });
 

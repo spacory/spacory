@@ -16,7 +16,10 @@ export function snapWallPlacement(
   scale: number,
   bypass: boolean,
 ): Point {
-  const pick = pickAnyWallEndpoint(walls, point, Math.min(8 / scale, grid / 2));
+  const endpointReach = 8 / scale;
+  // Keep nearby grid points selectable while the grid is active.
+  const tolerance = bypass ? endpointReach : Math.min(endpointReach, grid / 2);
+  const pick = pickAnyWallEndpoint(walls, point, tolerance);
   if (pick.kind === "hit") {
     const { wallId, end } = pick.ref;
     return walls.find((wall) => wall.id === wallId)![end];
