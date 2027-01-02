@@ -408,8 +408,8 @@ interface AppState {
    * a second finger turning a drag into a pan/pinch. Adds no history entry.
    */
   cancelLiveDrag: () => void;
-  /** Push the current plan onto the undo stack as a single history entry. */
-  commitPlan: () => void;
+  /** Commit the live edit, keeping the far ends of dragged endpoints fixed. */
+  commitPlan: (movedWallEndpoints?: WallEndpointRef[]) => void;
 }
 
 export function selectOpeningForProperties(state: AppState): Item | undefined {
@@ -3027,8 +3027,9 @@ export const useApp = create<AppState>((set, get) => ({
         : [],
     });
   },
-  commitPlan: () => {
-    const { plan } = get();
+  commitPlan: (movedWallEndpoints) => {
+    const state = get();
+    const { plan } = state;
     const committed = history.present;
     if (plan === committed) {
       get().endLiveDrag();
@@ -3043,16 +3044,20 @@ export const useApp = create<AppState>((set, get) => ({
         : {}),
       meta: { ...plan.meta, updatedAt: new Date().toISOString() },
     };
+    const fixedPoints = movedWallEndpoints?.flatMap(({ wallId, end }) => {
+      const wall = plan.walls.find(({ id }) => id === wallId);
+      return wall ? [wall[end === "a" ? "b" : "a"]] : [];
+    });
     // The gesture is over: the reconciled live items are now committed, so drop
     // the pre-drag snapshot before the next gesture captures a fresh one.
     // If a connection point is still selected (e.g. the drop welded it onto
     // another junction), commit() re-derives its membership from the
     // just-committed plan — otherwise a subsequent nudge would keep moving only
     // the grab-time set and silently un-weld the junction just created.
-    const applied = applyCommit(commit(next, get()), {
-      liveDragItems: null,
-      liveDragConnectionPoint: null,
-    });
+    const applied = applyCommit(
+      commit(next, state, undefined, { fixedPoints }),
+      { liveDragItems: null, liveDragConnectionPoint: null },
+    );
     if (!applied && get().liveDragItems) get().cancelLiveDrag();
   },
 }));

@@ -29,7 +29,8 @@ connected room structures.
   Hold Alt to bypass the grid while placing walls, openings, outlines, or stairs,
   or while dragging grid-snapped geometry such as a wall junction. Wall ends
   still snap to nearby endpoints during drawing and dragging when the grid is
-  off or bypassed, so you can close or reconnect rooms.
+  off or bypassed, so you can close or reconnect rooms. Dragging a wall end or
+  junction keeps the far ends of the moved walls in place.
 - **Outlines** — choose **Outline** and click or tap to add grid-snapped
   points for features such as a rug, platform, terrace, or path. Return to
   the first point or choose **Close outline** to close the shape. Press Esc

@@ -2068,7 +2068,8 @@ export function FloorPlan() {
       const state = useApp.getState();
       const { liveDragConnectionPoint: start, selectedConnectionPoint: end } =
         state;
-      if (start && end && !pointsEqual(start, end)) state.commitPlan();
+      if (start && end && !pointsEqual(start, end))
+        state.commitPlan(state.selectedConnectionPointEndpoints);
       else state.cancelLiveDrag();
       setJunctionGrab(null);
       return;
@@ -2081,7 +2082,7 @@ export function FloorPlan() {
       );
       const cur = wall?.[movingEndpoint.ref.end];
       if (cur && !pointsEqual(cur, movingEndpoint.startCoord))
-        state.commitPlan();
+        state.commitPlan([movingEndpoint.ref]);
       else state.cancelLiveDrag();
       setMovingEndpoint(null);
       return;

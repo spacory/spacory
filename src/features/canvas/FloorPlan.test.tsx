@@ -406,6 +406,37 @@ describe("FloorPlan touch gestures", () => {
     expect(loadPersistedHistory()?.past).toHaveLength(1);
   });
 
+  it.each([
+    "selected wall end",
+    "junction",
+  ])("keeps far ends fixed when a dragged %s reconnects", (handle) => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(100, 100, 400, 100, "near-far-ends"),
+      wall(103, 96, 103, 300, "moving"),
+      wall(300, 260, 500, 260, "target"),
+    ];
+    if (handle === "junction")
+      plan.walls.push(wall(103, 300, 201, 96, "connected"));
+    setup({ tool: "select", plan });
+    if (handle === "selected wall end")
+      act(() => useApp.getState().selectWall("moving"));
+    const mouse = { pointerType: "mouse", altKey: true };
+
+    down(1, 103, 300, mouse);
+    move(1, 296, 262, mouse);
+    const expected = [...plan.walls];
+    expected[1] = wall(103, 96, 300, 260, "moving");
+    if (handle === "junction")
+      expected[3] = wall(300, 260, 201, 96, "connected");
+    expect(walls()).toEqual(expected);
+
+    fireEvent(canvas, pointerEvent("pointerup", 1, 296, 262, mouse));
+
+    expect(walls()).toEqual(expected);
+    expect(loadPersistedHistory()?.present.walls).toEqual(expected);
+  });
+
   it("keeps the last valid junction position when release would collapse a wall", () => {
     const plan = createInitialPlan();
     plan.walls = [
