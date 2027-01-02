@@ -1,8 +1,8 @@
 import type { CabinetRun, MeasurementSystem } from "@app/schema";
 import { useApp } from "@app/store";
 import { getWallLength } from "@geometry/wall";
+import { OptionSwitch } from "@ui/OptionControls";
 import { LengthField } from "./LengthField";
-import styles from "./PropertiesPanel.module.css";
 
 export function CabinetOptions({
   run,
@@ -32,18 +32,11 @@ export function CabinetOptions({
         precise
         onCommit={(depth) => updateCabinet(run.id, { depth })}
       />
-      <label className={styles.optionSwitch}>
-        <input
-          type="checkbox"
-          role="switch"
-          aria-checked={run.upperCabinets}
-          checked={run.upperCabinets}
-          onChange={(event) =>
-            updateCabinet(run.id, { upperCabinets: event.target.checked })
-          }
-        />
-        Upper cabinets
-      </label>
+      <OptionSwitch
+        label="Upper cabinets"
+        checked={run.upperCabinets}
+        onChange={(upperCabinets) => updateCabinet(run.id, { upperCabinets })}
+      />
     </>
   );
 }

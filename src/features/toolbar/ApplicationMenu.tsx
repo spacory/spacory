@@ -1,4 +1,7 @@
+import { formatSystemLength } from "@app/format";
+import { GRID_SPACINGS_CM, useApp } from "@app/store";
 import { ICON_SIZE } from "@ui/constants";
+import { OptionSelect, OptionSwitch } from "@ui/OptionControls";
 import { Popover } from "@ui/Popover";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
@@ -8,6 +11,29 @@ import { ThemeSwitch } from "./ThemeSwitch";
 
 export function ApplicationMenu() {
   const [open, setOpen] = useState(false);
+  const { gridSize, measurementSystem } = useApp((s) => s.plan.meta);
+  const setGridSize = useApp((s) => s.setGridSize);
+  const gridSnapEnabled = useApp((s) => s.gridSnapEnabled);
+  const setGridSnapEnabled = useApp((s) => s.setGridSnapEnabled);
+  const busy = useApp(
+    (s) => s.hasCanvasPointer || !!s.pendingOpeningHistoryActions,
+  );
+  const spacings = [...new Set([gridSize, ...GRID_SPACINGS_CM])].sort(
+    (a, b) => a - b,
+  );
+  const spacingLabel = (spacing: number) =>
+    formatSystemLength(spacing, measurementSystem, "exact");
+  const markCustomSpacing =
+    measurementSystem === "imperial" &&
+    !GRID_SPACINGS_CM.some((preset) => preset === gridSize) &&
+    GRID_SPACINGS_CM.some(
+      (preset) => spacingLabel(preset) === spacingLabel(gridSize),
+    );
+  const optionLabel = (spacing: number) =>
+    markCustomSpacing && spacing === gridSize
+      ? `${spacingLabel(spacing)} (Custom)`
+      : spacingLabel(spacing);
+
   return (
     <Popover
       label="Application menu"
@@ -17,7 +43,7 @@ export function ApplicationMenu() {
       onOpenChange={setOpen}
       contentClassName={styles.panel}
     >
-      <section aria-label="Settings">
+      <section aria-label="Settings" className={styles.settings}>
         <div>
           <p>Theme</p>
           <ThemeSwitch />
@@ -26,6 +52,25 @@ export function ApplicationMenu() {
           <p>Measurement system</p>
           <MeasurementSystemSwitch />
         </div>
+        <OptionSelect
+          id="grid-spacing"
+          label="Grid spacing"
+          value={gridSize}
+          disabled={busy}
+          onChange={(value) => setGridSize(Number(value))}
+        >
+          {spacings.map((spacing) => (
+            <option key={spacing} value={spacing}>
+              {optionLabel(spacing)}
+            </option>
+          ))}
+        </OptionSelect>
+        <OptionSwitch
+          label="Snap to grid"
+          checked={gridSnapEnabled}
+          disabled={busy}
+          onChange={setGridSnapEnabled}
+        />
       </section>
       <nav aria-label="Project links" className={styles.links}>
         <a

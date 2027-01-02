@@ -4,6 +4,13 @@
   font-size: var(--sp-control-font-size);
 }
 
+.settings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: var(--sp-toolbar-gap);
+}
+
 .panel p {
   margin: 0 0 6px;
 }

@@ -63,6 +63,47 @@ export const wallTools = [
   ),
   editTool(
     {
+      name: "move_wall_endpoint",
+      description:
+        "Move a wall endpoint to an exact world-space target in cm. Use scope endpoint to move just the named end, or junction to move every wall end sharing its current point. Far ends stay fixed. To reconnect, use the existing destination endpoint from get_plan as the target. Inspect the returned wall and attachment changes after junction processing.",
+      execute(input) {
+        if (
+          !isObject(input) ||
+          !hasOnlyKeys(input, ["wallId", "end", "scope", "target"]) ||
+          !isId(input.wallId) ||
+          (input.end !== "a" && input.end !== "b") ||
+          (input.scope !== "endpoint" && input.scope !== "junction") ||
+          !isPoint(input.target)
+        ) {
+          return {
+            ok: false,
+            error:
+              "Provide an existing wallId, end a or b, scope endpoint or junction, and a valid target {x, y} in cm.",
+          };
+        }
+        const { plan, moveWallEndpoint } = useApp.getState();
+        const result = moveWallEndpoint(
+          { wallId: input.wallId, end: input.end },
+          input.target,
+          input.scope,
+          MAX_WORLD_CM,
+        );
+        return result.ok ? wallResult(plan, input.wallId) : result;
+      },
+    },
+    {
+      wallId: wallIdSchema,
+      end: { type: "string", enum: ["a", "b"] },
+      scope: { type: "string", enum: ["endpoint", "junction"] },
+      target: {
+        ...pointSchema,
+        description: "Exact target in world centimeters.",
+      },
+    },
+    ["wallId", "end", "scope", "target"],
+  ),
+  editTool(
+    {
       name: "remove_wall",
       description:
         "Delete a wall segment by ID along with its hosted openings and fixtures. A vacated junction can merge neighboring segments and change their IDs or attached offsets. Inspect the returned changes after removal.",

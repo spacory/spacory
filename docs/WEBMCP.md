@@ -29,6 +29,7 @@ and [Chrome API changes](https://developer.chrome.com/docs/ai/webmcp/updates).
 | `get_plan` | `{}` | `{ ok: true, units: "cm", coordinates, plan }`. The plan has the same schema and stored entity IDs as Spacory JSON export. Rooms are derived from walls, so the snapshot includes any saved room names and anchors. |
 | `add_wall` | `{ a: { x, y }, b: { x, y }, thickness }` | `{ ok: true, wallId, createdWalls }`. `wallId` identifies the inserted wall or its first segment after a split. `createdWalls` contains every newly assigned wall ID with its final endpoints and thickness, including new segments of existing walls. Call `get_plan` to see the full result of a weld or split. |
 | `move_wall` | `{ wallId, delta: { x, y }, planVersion }` | The targeted `wallId` and `wallChanges` for walls, openings and fixtures. |
+| `move_wall_endpoint` | `{ wallId, end, scope, target: { x, y }, planVersion }` | The targeted `wallId` and `wallChanges` for walls, openings and fixtures. |
 | `remove_wall` | `{ wallId, planVersion }` | The targeted `wallId` and `wallChanges` for walls, openings and fixtures. |
 | `add_opening` | `{ type, wallId, offset, width, planVersion }` | The created `opening` with its ID, type, host attachment and door settings, plus the start and end of its span along the host centerline. |
 | `update_opening` | `{ openingId, planVersion, width?, hingeEdge?, swingSide? }` | The updated `opening` and its actual centerline span after the editor fits the requested width. |
@@ -47,6 +48,7 @@ and [Chrome API changes](https://developer.chrome.com/docs/ai/webmcp/updates).
 | `update_stair` | `{ stairId, kind, value?, end?, index?, dimension?, planVersion }` | The staircase as `object` after the requested Properties edit. |
 | `remove_plan_object` | `{ type, objectId, planVersion }` | The removed `objectId`. Set `type` to `fixture`, `label`, `cabinet`, `stair` or `outline`. |
 | `undo`, `redo` | `{ planVersion }` | The applied history `action` and new plan version. Applies to the shared history of tool and manual edits. |
+| `set_grid_spacing` | `{ gridSizeCm, planVersion }` | The applied spacing (5, 10, or 20 cm) and new plan version. Existing geometry stays in place. Wall and opening tools take exact coordinates independently of the editor grid. |
 | `fit_view` | `{ planVersion }` | The fitted viewport `view` with scale and CSS pixel translation. Plan geometry and its version stay the same. |
 | `export_plan_data` | `{ format, wallLengths?, roomAreas? }` | Export `text`, `filename` and `mediaType`. SVG also returns `widthCm` and `heightCm`. |
 
@@ -70,14 +72,19 @@ registrations, so rediscover the tools as well. `add_wall` accepts its original
 three fields and acts on the current document. Mutations during live geometry
 drags ask the caller to finish the drag and retry.
 
-A wall move translates both endpoints by the supplied delta in cm. Adjacent
+`move_wall` translates both endpoints by the supplied delta in cm. Adjacent
 walls sharing either endpoint follow it, as they do during an editor move.
-Both tools validate geometry after junction processing. A move can remove an
-attachment when it directly shortens the host below the attachment's width.
+`move_wall_endpoint` places end `a` or `b` at the supplied target in cm. Set
+`scope` to `endpoint` to move that end alone or to `junction` to move every
+end at its original coordinate. Far ends stay fixed. To reconnect, pass the
+destination endpoint's coordinates from `get_plan`.
+
+Wall edit tools validate geometry after junction processing. A move can remove
+an attachment when it directly shortens the host below the attachment's width.
 Removal deletes the requested wall's attachments. An edit is rejected if
 a pending junction would discard another attachment, or if changed wall
 geometry falls outside the supported range. At a vacated junction, existing
-wall segments may merge. Both tools return `wallChanges.walls`,
+wall segments may merge. Wall edits return `wallChanges.walls`,
 `wallChanges.openings`, and `wallChanges.fixtures`. Each has `created`,
 `updated`, and `removedIds`, reflecting the committed geometry after any
 weld, split, or merge. Use these resulting IDs for the next edit.

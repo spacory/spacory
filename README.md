@@ -25,7 +25,12 @@ connected room structures.
   Shower, Cooktop, and Electrical unit.
   The icon next to each menu activates its last-chosen tool.
 - 🧱 **Walls** — click-to-chain or drag to draw, with grid snapping and
-  thickness presets (10 / 15 / 30 cm or 4½″ / 6½″ / 12″) and custom overall thickness
+  thickness presets (10 / 15 / 30 cm or 4½″ / 6½″ / 12″) and custom overall thickness.
+  Hold Alt to bypass the grid while placing walls, openings, outlines, or stairs,
+  or while dragging grid-snapped geometry such as a wall junction. Wall ends
+  still snap to nearby endpoints during drawing and dragging when the grid is
+  off or bypassed, so you can close or reconnect rooms. Dragging a wall end or
+  junction keeps the far ends of the moved walls in place.
 - **Outlines** — choose **Outline** and click or tap to add grid-snapped
   points for features such as a rug, platform, terrace, or path. Return to
   the first point or choose **Close outline** to close the shape. Press Esc
@@ -141,7 +146,12 @@ connected room structures.
   Default export filenames use `floor-plan`.
 - 🧭 **Canvas** — pan with Space+drag, right-drag, scroll, two fingers, or the
   Pan tool. Zoom with pinch, Cmd/Ctrl+wheel, or the zoom buttons. **Fit** frames
-  the plan within the full canvas with a small margin around it.
+  the plan within the full canvas with a small margin around it. Set **Grid
+  spacing** in the application menu to change the grid and the default arrow-key
+  nudge step. The spacing follows the plan through reload and JSON export.
+  **Snap to grid** is on by default. Turn it off in the same menu to place or
+  drag geometry freely across multiple gestures, including on touch. The editor
+  remembers your choice across plans and reloads.
 - 🎨 **Theming** — dark / light / system, via CSS variables
 - 📱 **Touch controls** — drawing tools center on phones and wrap as needed.
   Fit, Undo, and Redo sit at the bottom left, and project actions sit at the
@@ -200,6 +210,7 @@ to draw the plan from scratch, revise it, and verify the SVG and PNG exports.
 | `Delete` / `Backspace` | Remove the selection |
 | `[` / `]` | Decrease / increase thickness for wall-only selections |
 | `H` / `S` | Toggle selected door hinge / swing |
+| Alt + click / drag | Bypass the grid while placing or dragging grid-snapped geometry |
 | Arrows | Nudge selected walls, labels, fixtures, outlines, or a junction (Shift = ×10, Alt = raw 1 unit) |
 
 ---
@@ -217,8 +228,10 @@ to draw the plan from scratch, revise it, and verify the SVG and PNG exports.
 
 ## 📚 Documentation
 
-- [Experimental WebMCP](docs/WEBMCP.md) — inspect and edit the active plan, place and move fixtures, name rooms, control history and export JSON or SVG data
-  through a compatible browser. Includes tool contracts and a room walkthrough.
+- [Experimental WebMCP](docs/WEBMCP.md) — inspect the active plan, edit walls
+  and fixtures, reconnect wall ends and junctions, name rooms, control history,
+  and export JSON or SVG data through a compatible browser. Includes tool
+  contracts and a room walkthrough.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — how the app is structured, the
   data model, and how the geometry / history / persistence work.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — key design decisions and the

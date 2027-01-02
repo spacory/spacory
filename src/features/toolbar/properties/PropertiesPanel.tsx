@@ -16,6 +16,7 @@ import { getWallLength, MIN_WALL_LENGTH } from "@geometry/wall";
 import { Button } from "@ui/Button";
 import { ICON_SIZE } from "@ui/constants";
 import { FloatingBar } from "@ui/FloatingBar";
+import { OptionSwitch } from "@ui/OptionControls";
 import {
   ArrowLeftRight,
   Copy,
@@ -251,20 +252,13 @@ export function PropertiesPanel() {
             </Fragment>
           )}
           {selectedFixture?.type === "shower" && (
-            <label className={styles.optionSwitch}>
-              <input
-                type="checkbox"
-                role="switch"
-                aria-checked={selectedFixture.enclosure ?? false}
-                checked={selectedFixture.enclosure ?? false}
-                onChange={(event) =>
-                  updateFixture(selectedFixture.id, {
-                    enclosure: event.target.checked,
-                  })
-                }
-              />
-              Enclosure
-            </label>
+            <OptionSwitch
+              label="Enclosure"
+              checked={selectedFixture.enclosure ?? false}
+              onChange={(enclosure) =>
+                updateFixture(selectedFixture.id, { enclosure })
+              }
+            />
           )}
           {actions.length > 0 && (
             <SelectionActionButtons

@@ -856,6 +856,11 @@ endpoint hit-tests, before connection points and walls — so the accelerator
 wins over starting a junction or whole-wall drag, but the existing behavior for
 a selected wall is untouched.
 
+**Reconnecting with the grid bypassed.** A dragged wall end or junction uses
+the same 8 CSS pixel endpoint reach as wall drawing. Snap candidates come from
+stationary walls, so the drag can leave its own live preview behind. A shared
+endpoint that would collapse a dragged wall is skipped.
+
 ## Component tests: jsdom per-file, not globally
 
 **Decision.** Component tests such as `src/App.test.tsx` and
@@ -1242,6 +1247,13 @@ WebMCP wall moves and removals validate their proposed geometry before and
 after junction processing. Direct host shortening can remove an attachment
 under the editor's normal rules. Other attachments must survive, and changed
 walls must stay within the coordinate range.
+
+`move_wall_endpoint` uses one wall's endpoint to identify either the end
+itself or every end sharing its original coordinate. The requested target and
+the moved walls' far ends are fixed during junction normalization so the tool
+can reconnect walls at exact plan coordinates. Canvas endpoint and junction
+drags also fix the far ends at commit. The dragged point can still weld to a
+wall body to form a T-junction.
 
 Manual placement errors appear alongside the drawing tools. A rejected width
 edit is linked to its Width field while that opening is selected. If clicking

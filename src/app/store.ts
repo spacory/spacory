@@ -9,6 +9,7 @@ import {
   findConnectedEndpoints,
   getConnectionPoints,
   pointsEqual,
+  setWallEndpoints,
   translateEndpoints,
   translateWallEndpoint,
   type WallEndpointRef,
@@ -87,7 +88,12 @@ import {
   redo as redoHistory,
   undo as undoHistory,
 } from "./history";
-import { loadPersistedDraft, savePersistedHistory } from "./persistence";
+import {
+  loadGridSnapEnabled,
+  loadPersistedDraft,
+  saveGridSnapEnabled,
+  savePersistedHistory,
+} from "./persistence";
 import { newPlanId, planEntityIds, planIdAllocator } from "./planIds";
 import { isPlanLabelText } from "./planLabel";
 import { isRoomNameTooLong, MAX_ROOM_NAME_LENGTH } from "./roomName";
@@ -138,6 +144,8 @@ import {
   savePersistedView,
   type ViewState,
 } from "./viewport";
+
+export const GRID_SPACINGS_CM = [5, 10, 20] as const;
 
 export type Tool =
   | "select"
@@ -190,10 +198,21 @@ interface AppState {
   isPanning: boolean;
   setTool: (t: Tool) => void;
   setMeasurementSystem: (system: MeasurementSystem) => void;
+  setGridSize: (
+    gridSize: number,
+  ) => { ok: true } | { ok: false; error: string };
+  gridSnapEnabled: boolean;
+  setGridSnapEnabled: (enabled: boolean) => void;
   addWall: (
     wall: Omit<Wall, "id"> & { id?: string },
   ) => { ok: true; wallId: string } | { ok: false; error: string };
   moveWall: (id: string, delta: Point, coordinateLimit: number) => EditResult;
+  moveWallEndpoint: (
+    ref: WallEndpointRef,
+    target: Point,
+    scope: "endpoint" | "junction",
+    coordinateLimit: number,
+  ) => EditResult;
   removeWall: (id: string, coordinateLimit: number) => EditResult;
   outlineDraft: Point[];
   selectedOutlines: Set<string>;
@@ -389,8 +408,8 @@ interface AppState {
    * a second finger turning a drag into a pan/pinch. Adds no history entry.
    */
   cancelLiveDrag: () => void;
-  /** Push the current plan onto the undo stack as a single history entry. */
-  commitPlan: () => void;
+  /** Commit the live edit, keeping the far ends of dragged endpoints fixed. */
+  commitPlan: (movedWallEndpoints?: WallEndpointRef[]) => void;
 }
 
 export function selectOpeningForProperties(state: AppState): Item | undefined {
@@ -816,6 +835,7 @@ function prepareCheckedWallCommit(
   plan: Plan,
   next: Plan,
   coordinateLimit: number,
+  fixedPoints?: Point[],
 ): EditResult<{ prepared: ReturnType<typeof prepareWallCommit> }> {
   const previous = new Map(plan.walls.map((wall) => [wall.id, wall]));
   const beforeNormalization = checkChangedWalls(
@@ -825,7 +845,7 @@ function prepareCheckedWallCommit(
   );
   if (!beforeNormalization.ok) return beforeNormalization;
 
-  const prepared = prepareWallCommit(next);
+  const prepared = prepareWallCommit(next, fixedPoints);
   const afterNormalization = checkChangedWalls(
     previous,
     prepared.plan.walls,
@@ -1862,6 +1882,46 @@ export const useApp = create<AppState>((set, get) => ({
       return saveError();
     return { ok: true };
   },
+  gridSnapEnabled: loadGridSnapEnabled(),
+  setGridSnapEnabled: (gridSnapEnabled) => {
+    saveGridSnapEnabled(gridSnapEnabled);
+    set({ gridSnapEnabled });
+  },
+  setGridSize: (gridSize) => {
+    const state = get();
+    if (gridSize === state.plan.meta.gridSize) return { ok: true };
+    if (!GRID_SPACINGS_CM.some((spacing) => spacing === gridSize)) {
+      return { ok: false, error: "Choose a grid spacing of 5, 10, or 20 cm." };
+    }
+    if (
+      state.hasCanvasPointer ||
+      state.liveDragItems ||
+      state.pendingOpeningHistoryActions
+    ) {
+      return {
+        ok: false,
+        error: "Finish the current canvas gesture and try again.",
+      };
+    }
+    const { plan } = state;
+    if (
+      !applyCommit(
+        commit(
+          {
+            ...plan,
+            meta: {
+              ...plan.meta,
+              gridSize,
+              updatedAt: new Date().toISOString(),
+            },
+          },
+          state,
+        ),
+      )
+    )
+      return saveError();
+    return { ok: true };
+  },
   setMeasurementSystem: (measurementSystem) => {
     const state = get();
     if (state.plan.meta.measurementSystem === measurementSystem) return;
@@ -1982,6 +2042,51 @@ export const useApp = create<AppState>((set, get) => ({
             x: selectedConnectionPoint.x + delta.x,
             y: selectedConnectionPoint.y + delta.y,
           }
+        : selectedConnectionPoint;
+    if (
+      !applyCommit(
+        commit(next, state, heldPoint, { prepared: result.prepared }),
+      )
+    )
+      return saveError();
+    return { ok: true };
+  },
+  moveWallEndpoint: (ref, target, scope, coordinateLimit) => {
+    const state = get();
+    const { plan, selectedConnectionPoint } = state;
+    if (state.liveDragItems)
+      return { ok: false, error: "Finish the current drag and try again." };
+    const wall = plan.walls.find(({ id }) => id === ref.wallId);
+    if (!wall)
+      return { ok: false, error: "Call get_plan and use an existing wall ID." };
+
+    const origin = wall[ref.end];
+    if (target.x === origin.x && target.y === origin.y) return { ok: true };
+    const refs =
+      scope === "junction" ? findConnectedEndpoints(plan.walls, origin) : [ref];
+    const walls = setWallEndpoints(plan.walls, refs, target);
+    const next = {
+      ...plan,
+      walls,
+      meta: { ...plan.meta, updatedAt: new Date().toISOString() },
+    };
+    // Keep the requested target and the affected walls' far ends in place
+    // while resolving any other pending junctions.
+    const fixedPoints = walls
+      .filter((wall, index) => wall !== plan.walls[index])
+      .flatMap(({ a, b }) => [a, b]);
+    const result = prepareCheckedWallCommit(
+      plan,
+      next,
+      coordinateLimit,
+      fixedPoints,
+    );
+    if (!result.ok) return result;
+    const heldPoint =
+      scope === "junction" &&
+      selectedConnectionPoint &&
+      pointsEqual(selectedConnectionPoint, origin)
+        ? target
         : selectedConnectionPoint;
     if (
       !applyCommit(
@@ -2843,6 +2948,13 @@ export const useApp = create<AppState>((set, get) => ({
       dx,
       dy,
     );
+    if (
+      walls.some(
+        (wall, index) =>
+          wall !== plan.walls[index] && getWallLength(wall) < MIN_WALL_LENGTH,
+      )
+    )
+      return;
     // Reconcile from the pre-drag snapshot (see translateSelectionLive).
     // Note: the drop-to-merge weld is not a separate step here — it falls out
     // of the data model (two walls are connected iff endpoints share a
@@ -2915,8 +3027,9 @@ export const useApp = create<AppState>((set, get) => ({
         : [],
     });
   },
-  commitPlan: () => {
-    const { plan } = get();
+  commitPlan: (movedWallEndpoints) => {
+    const state = get();
+    const { plan } = state;
     const committed = history.present;
     if (plan === committed) {
       get().endLiveDrag();
@@ -2931,16 +3044,20 @@ export const useApp = create<AppState>((set, get) => ({
         : {}),
       meta: { ...plan.meta, updatedAt: new Date().toISOString() },
     };
+    const fixedPoints = movedWallEndpoints?.flatMap(({ wallId, end }) => {
+      const wall = plan.walls.find(({ id }) => id === wallId);
+      return wall ? [wall[end === "a" ? "b" : "a"]] : [];
+    });
     // The gesture is over: the reconciled live items are now committed, so drop
     // the pre-drag snapshot before the next gesture captures a fresh one.
     // If a connection point is still selected (e.g. the drop welded it onto
     // another junction), commit() re-derives its membership from the
     // just-committed plan — otherwise a subsequent nudge would keep moving only
     // the grab-time set and silently un-weld the junction just created.
-    const applied = applyCommit(commit(next, get()), {
-      liveDragItems: null,
-      liveDragConnectionPoint: null,
-    });
+    const applied = applyCommit(
+      commit(next, state, undefined, { fixedPoints }),
+      { liveDragItems: null, liveDragConnectionPoint: null },
+    );
     if (!applied && get().liveDragItems) get().cancelLiveDrag();
   },
 }));

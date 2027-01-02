@@ -33,8 +33,13 @@ export function feetAndInchesToCm(feet: number, inches: number): number {
 export function formatSystemLength(
   lengthCm: number,
   system: MeasurementSystem,
+  metricPrecision: "whole" | "exact" = "whole",
 ): string {
-  if (system === "metric") return `${Number(lengthCm.toFixed(0)) || 0} cm`;
+  if (system === "metric") {
+    const cm =
+      metricPrecision === "exact" ? lengthCm : Number(lengthCm.toFixed(0)) || 0;
+    return `${cm} cm`;
+  }
   const { feet, inches } = toFeetAndInches(lengthCm);
   return `${feet}′ ${inches}″`;
 }

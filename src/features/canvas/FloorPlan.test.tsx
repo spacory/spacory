@@ -228,7 +228,7 @@ describe("FloorPlan touch gestures", () => {
     id: number,
     x: number,
     y: number,
-    init?: { button?: number; buttons?: number; pointerType?: string },
+    init?: Parameters<typeof pointerEvent>[4],
   ) => fireEvent(canvas, pointerEvent("pointermove", id, x, y, init));
   const up = (id: number, x: number, y: number, pointerType?: string) =>
     fireEvent(canvas, pointerEvent("pointerup", id, x, y, { pointerType }));
@@ -240,6 +240,312 @@ describe("FloorPlan touch gestures", () => {
         requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
       );
     });
+
+  it("uses the chosen spacing for the grid, wall placement and nudging", () => {
+    const plan = createInitialPlan();
+    plan.meta.gridSize = 25;
+    plan.meta.measurementSystem = "imperial";
+    setupEditor({ plan });
+    act(() => useApp.getState().setCanvasSize({ width: 800, height: 600 }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    const spacing = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Grid spacing",
+    });
+    expect(spacing.selectedOptions[0].textContent).toBe("0′ 9.8″");
+    fireEvent.change(spacing, { target: { value: "5" } });
+    expect(spacing.selectedOptions[0].textContent).toBe("0′ 2″");
+    expect(
+      canvas.querySelector('[data-layer="grid"] line[x1="5"][x2="5"]'),
+    ).not.toBeNull();
+
+    down(1, 104, 104);
+    move(1, 306, 104);
+    up(1, 306, 104);
+    expect(walls()[0]).toMatchObject({
+      a: { x: 105, y: 105 },
+      b: { x: 305, y: 105 },
+    });
+
+    act(() => {
+      const state = useApp.getState();
+      state.setTool("select");
+      state.selectWall(walls()[0].id);
+    });
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    const moved = walls()[0];
+    expect(moved.a.y).toBe(110);
+    fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
+      target: { value: "10" },
+    });
+    expect(walls()[0]).toEqual(moved);
+    const saved = loadPersistedHistory()!.present;
+    expect(saved.meta.gridSize).toBe(10);
+    expect(parsePlan(serializePlan(saved)).meta.gridSize).toBe(10);
+  });
+
+  it.each([
+    { gridSize: 5, snappedStart: { x: 405, y: 505 }, snappedEndX: 605 },
+    { gridSize: 10, snappedStart: { x: 410, y: 510 }, snappedEndX: 610 },
+    { gridSize: 20, snappedStart: { x: 400, y: 500 }, snappedEndX: 600 },
+  ])("closes an off-grid room by touch at $gridSize cm with snapping off", ({
+    gridSize,
+    snappedStart,
+    snappedEndX,
+  }) => {
+    const plan = createInitialPlan();
+    plan.meta.gridSize = gridSize;
+    plan.walls = [
+      wall(103, 107, 303, 107, "top"),
+      wall(303, 107, 303, 307, "right"),
+      wall(303, 307, 103, 307, "bottom"),
+    ];
+    setupEditor({ plan });
+    const toggleSnap = (enabled: boolean) => {
+      fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+      const snap = screen.getByRole<HTMLInputElement>("switch", {
+        name: "Snap to grid",
+      });
+      expect(snap.checked).toBe(enabled);
+      fireEvent.click(snap);
+      fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    };
+    toggleSnap(true);
+    down(1, 106, 305);
+    move(1, 103, 110);
+    up(1, 103, 110);
+
+    expect(detectRooms(walls())).toHaveLength(1);
+    expect(walls()[3]).toMatchObject({
+      a: { x: 103, y: 307 },
+      b: { x: 103, y: 107 },
+    });
+
+    down(2, 407, 407);
+    move(2, 607, 407);
+    up(2, 607, 407);
+    expect(walls()[4]).toMatchObject({
+      a: { x: 407, y: 407 },
+      b: { x: 607, y: 407 },
+    });
+    toggleSnap(false);
+    down(3, 407, 507);
+    move(3, 607, 507);
+    up(3, 607, 507);
+    expect(walls()[5]).toMatchObject({
+      a: snappedStart,
+      b: { x: snappedEndX, y: snappedStart.y },
+    });
+  });
+
+  it.each([
+    { releaseAlt: true, releaseX: 413, end: { x: 413, y: 33 } },
+    { releaseAlt: false, releaseX: 413, end: { x: 420, y: 40 } },
+    { releaseAlt: true, releaseX: 416, end: { x: 416, y: 33 } },
+  ])("uses the junction release at x=$releaseX with Alt=$releaseAlt", ({
+    releaseAlt,
+    releaseX,
+    end,
+  }) => {
+    setup({ tool: "select", plan: cornerPlan() });
+    down(1, 400, 0, { pointerType: "mouse", altKey: !releaseAlt });
+    move(1, 413, 33, { pointerType: "mouse" });
+    expect(walls()[0].b).toEqual({ x: 420, y: 40 });
+
+    move(1, 413, 33, { pointerType: "mouse", altKey: true });
+    expect(walls()[0].b).toEqual({ x: 413, y: 33 });
+    expect(walls()[1].a).toEqual({ x: 413, y: 33 });
+
+    move(1, 413, 33, { pointerType: "mouse", altKey: !releaseAlt });
+    expect(walls()[0].b).toEqual(
+      releaseAlt ? { x: 420, y: 40 } : { x: 413, y: 33 },
+    );
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, releaseX, 33, {
+        pointerType: "mouse",
+        altKey: releaseAlt,
+      }),
+    );
+    expect(walls()[0].b).toEqual(end);
+    expect(walls()[1].a).toEqual(end);
+    expect(loadPersistedHistory()?.past).toHaveLength(1);
+  });
+
+  it.each([
+    "selected wall end",
+    "junction",
+  ])("snaps a dragged %s to a nearby endpoint while bypassing the grid", (handle) => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(100, 100, 300, 100, "moving"),
+      wall(400, 107, 400, 320, "target"),
+    ];
+    if (handle === "junction")
+      plan.walls.push(wall(300, 100, 300, 320, "connected"));
+    setup({ tool: "select", plan });
+    if (handle === "selected wall end")
+      act(() => useApp.getState().selectWall("moving"));
+
+    down(1, 300, 100, { pointerType: "mouse" });
+    move(1, 396, 108, { pointerType: "mouse", altKey: true });
+    expect(walls()[0].b).toEqual({ x: 400, y: 107 });
+    move(1, 390, 108, { pointerType: "mouse", altKey: true });
+    expect(walls()[0].b).toEqual({ x: 390, y: 108 });
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, 397, 110, {
+        pointerType: "mouse",
+        altKey: true,
+      }),
+    );
+    expect(walls()[0].b).toEqual({ x: 400, y: 107 });
+    expect(walls()[1]).toEqual(plan.walls[1]);
+    if (handle === "junction") expect(walls()[2].a).toEqual(walls()[0].b);
+    expect(loadPersistedHistory()?.past).toHaveLength(1);
+  });
+
+  it.each([
+    "selected wall end",
+    "junction",
+  ])("keeps far ends fixed when a dragged %s reconnects", (handle) => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(100, 100, 400, 100, "near-far-ends"),
+      wall(103, 96, 103, 300, "moving"),
+      wall(300, 260, 500, 260, "target"),
+    ];
+    if (handle === "junction")
+      plan.walls.push(wall(103, 300, 201, 96, "connected"));
+    setup({ tool: "select", plan });
+    if (handle === "selected wall end")
+      act(() => useApp.getState().selectWall("moving"));
+    const mouse = { pointerType: "mouse", altKey: true };
+
+    down(1, 103, 300, mouse);
+    move(1, 296, 262, mouse);
+    const expected = [...plan.walls];
+    expected[1] = wall(103, 96, 300, 260, "moving");
+    if (handle === "junction")
+      expected[3] = wall(300, 260, 201, 96, "connected");
+    expect(walls()).toEqual(expected);
+
+    fireEvent(canvas, pointerEvent("pointerup", 1, 296, 262, mouse));
+
+    expect(walls()).toEqual(expected);
+    expect(loadPersistedHistory()?.present.walls).toEqual(expected);
+  });
+
+  it("keeps the last valid junction position when release would collapse a wall", () => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(100, 100, 300, 100, "moving"),
+      wall(300, 100, 300, 320, "connected"),
+    ];
+    setup({ tool: "select", plan });
+    const mouse = { pointerType: "mouse", altKey: true };
+
+    down(1, 300, 100, mouse);
+    move(1, 103, 100, mouse);
+    expect(walls()[0].b).toEqual({ x: 103, y: 100 });
+    fireEvent(canvas, pointerEvent("pointerup", 1, 100, 100, mouse));
+
+    expect(walls()[0].b).toEqual({ x: 103, y: 100 });
+    expect(walls()[1].a).toEqual(walls()[0].b);
+    expect(loadPersistedHistory()?.present.walls).toEqual(walls());
+  });
+
+  it.each([
+    { releaseAlt: false, endX: 248 },
+    { releaseAlt: true, endX: 276 },
+  ])("uses live Alt for the stair preview and Alt=$releaseAlt on release", ({
+    releaseAlt,
+    endX,
+  }) => {
+    setup({ tool: "stairs" });
+    down(1, 80, 120, { pointerType: "mouse", altKey: true });
+    move(1, 267, 120, { pointerType: "mouse" });
+    expect(useApp.getState().stairDraw?.target).toEqual({ x: 260, y: 120 });
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, 267, 120, {
+        pointerType: "mouse",
+        altKey: releaseAlt,
+      }),
+    );
+    expect(stairs()?.[0]).toMatchObject({
+      a: { x: 80, y: 120 },
+      b: { x: endX, y: 120 },
+    });
+  });
+
+  it("previews and places an outline vertex off-grid with Alt, then snaps the next vertex", () => {
+    setup({ tool: "outline" });
+    down(1, 100, 100, { pointerType: "mouse" });
+    up(1, 100, 100, "mouse");
+    move(1, 153, 113, { pointerType: "mouse", buttons: 0, altKey: true });
+    const line = canvas.querySelector('[data-layer="outline-draft"] line');
+    expect(line?.getAttribute("x2")).toBe("153");
+    expect(line?.getAttribute("y2")).toBe("113");
+    down(1, 153, 113, { pointerType: "mouse", altKey: true });
+    up(1, 153, 113, "mouse");
+    down(1, 204, 159, { pointerType: "mouse" });
+    up(1, 204, 159, "mouse");
+
+    expect(useApp.getState().outlineDraft).toEqual([
+      { x: 100, y: 100 },
+      { x: 153, y: 113 },
+      { x: 200, y: 160 },
+    ]);
+  });
+
+  it("uses Alt pressed at the end of an opening drag for the released offset", async () => {
+    const plan = createInitialPlan();
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    setup({ tool: "window", plan });
+
+    down(1, 43, 100, { pointerType: "mouse" });
+    move(1, 147, 100, { pointerType: "mouse" });
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, 147, 100, {
+        pointerType: "mouse",
+        altKey: true,
+      }),
+    );
+    await finishOpeningSave();
+
+    expect(useApp.getState().plan.items[0].wallAttach).toMatchObject({
+      offset: 40,
+      length: 107,
+    });
+  });
+
+  it("bypasses opening offset snapping with Alt at the start of a drag", async () => {
+    const plan = createInitialPlan();
+    plan.meta.gridSize = 5;
+    plan.walls = [wall(0, 100, 400, 100, "host")];
+    setup({ tool: "window", plan });
+
+    down(1, 43, 100, { pointerType: "mouse", altKey: true });
+    move(1, 137, 100, { pointerType: "mouse" });
+    up(1, 137, 100, "mouse");
+    await finishOpeningSave();
+    expect(useApp.getState().plan.items[0].wallAttach).toMatchObject({
+      offset: 43,
+      length: 94,
+    });
+
+    down(2, 203, 100);
+    move(2, 297, 100);
+    up(2, 297, 100);
+    await finishOpeningSave();
+    expect(useApp.getState().plan.items[1].wallAttach).toMatchObject({
+      offset: 205,
+      length: 90,
+    });
+  });
 
   it.each([
     "two clicks",
@@ -1546,6 +1852,7 @@ describe("FloorPlan touch gestures", () => {
 
   afterEach(() => {
     cleanup();
+    useApp.setState({ gridSnapEnabled: true });
     for (const name of [
       "setPointerCapture",
       "releasePointerCapture",
@@ -4128,6 +4435,40 @@ describe("FloorPlan touch gestures", () => {
         ?.getAttribute("points"),
     ).toBe("100,100 300,100 300,300 120,100 100,140");
     expect(loadPersistedHistory()?.past).toHaveLength(1);
+  });
+
+  it("closes an outline at its marked start after changing grid spacing", () => {
+    const plan = createInitialPlan();
+    plan.meta.gridSize = 5;
+    setupEditor({ tool: "outline", plan });
+    const tap = (x: number, y: number) => {
+      down(1, x, y, { pointerType: "mouse" });
+      up(1, x, y, "mouse");
+    };
+
+    tap(105, 105);
+    tap(300, 100);
+    tap(300, 300);
+    fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
+      target: { value: "20" },
+    });
+
+    move(1, 105, 105, { pointerType: "mouse", buttons: 0 });
+    const guide = canvas.querySelector('[data-layer="outline-draft"] line');
+    expect(guide?.getAttribute("x2")).toBe("105");
+    expect(guide?.getAttribute("y2")).toBe("105");
+    tap(105, 105);
+    expect(useApp.getState().plan.outdoorOutlines).toMatchObject([
+      {
+        closed: true,
+        points: [
+          { x: 105, y: 105 },
+          { x: 300, y: 100 },
+          { x: 300, y: 300 },
+        ],
+      },
+    ]);
   });
 
   it("offers a touch action to close a valid outline at low zoom", () => {
