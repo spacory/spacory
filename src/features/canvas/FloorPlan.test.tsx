@@ -249,13 +249,12 @@ describe("FloorPlan touch gestures", () => {
     act(() => useApp.getState().setCanvasSize({ width: 800, height: 600 }));
 
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Grid spacing · 0′ 9.8″" }),
-    );
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "0′ 2″" }));
-    expect(
-      screen.getByRole("button", { name: "Grid spacing · 0′ 2″" }),
-    ).toBeTruthy();
+    const spacing = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Grid spacing",
+    });
+    expect(spacing.selectedOptions[0].textContent).toBe("0′ 9.8″");
+    fireEvent.change(spacing, { target: { value: "5" } });
+    expect(spacing.selectedOptions[0].textContent).toBe("0′ 2″");
     expect(
       canvas.querySelector('[data-layer="grid"] line[x1="5"][x2="5"]'),
     ).not.toBeNull();
@@ -277,10 +276,9 @@ describe("FloorPlan touch gestures", () => {
     const moved = walls()[0];
     expect(moved.a.y).toBe(110);
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Grid spacing · 0′ 2″" }),
-    );
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "0′ 3.9″" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
+      target: { value: "10" },
+    });
     expect(walls()[0]).toEqual(moved);
     const saved = loadPersistedHistory()!.present;
     expect(saved.meta.gridSize).toBe(10);
@@ -297,10 +295,10 @@ describe("FloorPlan touch gestures", () => {
     setupEditor({ plan });
     const openBypass = () => {
       fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-      return screen.getByRole("button", { name: "Skip grid for next gesture" });
+      return screen.getByRole("switch", { name: "Skip grid for next gesture" });
     };
     expect(
-      screen.queryByRole("button", { name: "Skip grid for next gesture" }),
+      screen.queryByRole("switch", { name: "Skip grid for next gesture" }),
     ).toBeNull();
     fireEvent.click(openBypass());
     expect(useApp.getState().bypassNextGridSnap).toBe(true);
@@ -4321,10 +4319,9 @@ describe("FloorPlan touch gestures", () => {
     tap(300, 100);
     tap(300, 300);
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Grid spacing · 5 cm" }),
-    );
-    fireEvent.click(screen.getByRole("menuitemradio", { name: "20 cm" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Grid spacing" }), {
+      target: { value: "20" },
+    });
 
     move(1, 105, 105, { pointerType: "mouse", buttons: 0 });
     const guide = canvas.querySelector('[data-layer="outline-draft"] line');

@@ -36,7 +36,6 @@ type MenuProps = {
   items: MenuItem[];
   /** Class for the trigger, so callers keep their own button styling. */
   triggerClassName?: string;
-  disabled?: boolean;
   placement?: "auto" | "top" | "bottom";
 };
 
@@ -59,7 +58,6 @@ export function Menu({
   showChevron = trigger === "text",
   items,
   triggerClassName,
-  disabled,
   placement = "auto",
 }: MenuProps) {
   const [open, setOpen] = useState(false);
@@ -147,7 +145,6 @@ export function Menu({
       triggerIcon={triggerIcon}
       showChevron={showChevron}
       triggerClassName={triggerClassName}
-      disabled={disabled}
       contentClassName={styles.popup}
       placement={placement}
       open={open}

@@ -14,6 +14,7 @@ import {
   stairBranch,
   stairTreadDepth,
 } from "@geometry/stairs";
+import { OptionSelect } from "@ui/OptionControls";
 import { useRef, useState } from "react";
 import { parseDraft } from "./draftField";
 import { LengthField } from "./LengthField";
@@ -106,23 +107,20 @@ export function StairOptions({
         <span data-stair-tread-depth>{displayedDepth}</span>
       </div>
       {runs.length > 1 && (
-        <div className={styles.optionGroup}>
-          <label htmlFor="stair-flight">Flight</label>
-          <select
-            id="stair-flight"
-            className={styles.flightInput}
-            value={selected.key}
-            onChange={(event) =>
-              selectRun(runs.find(({ key }) => key === event.target.value)!.ref)
-            }
-          >
-            {runs.map(({ key }, index) => (
-              <option key={key} value={key}>
-                Flight {index + 1}
-              </option>
-            ))}
-          </select>
-        </div>
+        <OptionSelect
+          id="stair-flight"
+          label="Flight"
+          value={selected.key}
+          onChange={(value) =>
+            selectRun(runs.find(({ key }) => key === value)!.ref)
+          }
+        >
+          {runs.map(({ key }, index) => (
+            <option key={key} value={key}>
+              Flight {index + 1}
+            </option>
+          ))}
+        </OptionSelect>
       )}
       {field(
         `stair-run-${selected.key}`,

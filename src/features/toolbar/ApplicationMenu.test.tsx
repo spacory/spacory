@@ -86,15 +86,14 @@ it("distinguishes an imported fractional metric grid spacing from a preset", () 
     useApp.getState().loadPlan(parsePlan(serializePlan(plan)));
     render(<ApplicationMenu />);
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Grid spacing · 4.8 cm" }),
-    );
+    const spacing = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Grid spacing",
+    });
+    expect(spacing.value).toBe("4.8");
+    expect(spacing.selectedOptions[0].textContent).toBe("4.8 cm");
     expect(
-      screen.getByRole("menuitemradio", { name: "4.8 cm", checked: true }),
-    ).toBeTruthy();
-    expect(
-      screen.getByRole("menuitemradio", { name: "5 cm", checked: false }),
-    ).toBeTruthy();
+      screen.getByRole<HTMLOptionElement>("option", { name: "5 cm" }).value,
+    ).toBe("5");
   } finally {
     cleanup();
     useApp.setState(initial);
@@ -110,19 +109,16 @@ it("marks a colliding imported imperial spacing as Custom without rounding its v
     useApp.getState().loadPlan(parsePlan(serializePlan(plan)));
     render(<ApplicationMenu />);
     fireEvent.click(screen.getByRole("button", { name: "Application menu" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "Grid spacing · 0′ 2″ (Custom)" }),
-    );
+    const spacing = screen.getByRole<HTMLSelectElement>("combobox", {
+      name: "Grid spacing",
+    });
     expect(useApp.getState().plan.meta.gridSize).toBe(4.99);
+    expect(spacing.value).toBe("4.99");
+    expect(spacing.selectedOptions[0].textContent).toBe("0′ 2″ (Custom)");
     expect(
-      screen.getByRole("menuitemradio", {
-        name: "0′ 2″ (Custom)",
-        checked: true,
-      }),
-    ).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("menuitemradio", { name: "0′ 2″", checked: false }),
-    );
+      screen.getByRole<HTMLOptionElement>("option", { name: "0′ 2″" }).value,
+    ).toBe("5");
+    fireEvent.change(spacing, { target: { value: "5" } });
     expect(useApp.getState().plan.meta.gridSize).toBe(5);
   } finally {
     cleanup();

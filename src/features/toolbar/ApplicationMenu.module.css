@@ -11,18 +11,6 @@
   gap: var(--sp-toolbar-gap);
 }
 
-.gridSpacing,
-.gridBypass {
-  max-width: 100%;
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-
-.gridBypass[aria-pressed="true"] {
-  color: var(--sp-accent);
-  background: var(--sp-control-active-bg);
-}
-
 .panel p {
   margin: 0 0 6px;
 }

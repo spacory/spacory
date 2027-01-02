@@ -1,8 +1,7 @@
 import { formatSystemLength } from "@app/format";
 import { GRID_SPACINGS_CM, useApp } from "@app/store";
-import { Button } from "@ui/Button";
 import { ICON_SIZE } from "@ui/constants";
-import { Menu } from "@ui/Menu";
+import { OptionSelect, OptionSwitch } from "@ui/OptionControls";
 import { Popover } from "@ui/Popover";
 import { Ellipsis } from "lucide-react";
 import { useRef, useState } from "react";
@@ -55,30 +54,29 @@ export function ApplicationMenu() {
           <p>Measurement system</p>
           <MeasurementSystemSwitch />
         </div>
-        <Menu
-          label={`Grid spacing · ${optionLabel(gridSize)}`}
+        <OptionSelect
+          id="grid-spacing"
+          label="Grid spacing"
+          value={gridSize}
           disabled={busy}
-          triggerClassName={styles.gridSpacing}
-          items={spacings.map((spacing) => ({
-            key: String(spacing),
-            label: optionLabel(spacing),
-            checked: spacing === gridSize,
-            onSelect: () => setGridSize(spacing),
-          }))}
-        />
-        <Button
-          variant="text"
-          className={styles.gridBypass}
+          onChange={(value) => setGridSize(Number(value))}
+        >
+          {spacings.map((spacing) => (
+            <option key={spacing} value={spacing}>
+              {optionLabel(spacing)}
+            </option>
+          ))}
+        </OptionSelect>
+        <OptionSwitch
+          label="Skip grid for next gesture"
+          checked={bypassNextGridSnap}
           disabled={busy}
-          aria-pressed={bypassNextGridSnap}
-          onClick={() => {
-            setBypassNextGridSnap(!bypassNextGridSnap);
+          onChange={(checked) => {
+            setBypassNextGridSnap(checked);
             setOpen(false);
             trigger.current?.focus();
           }}
-        >
-          Skip grid for next gesture
-        </Button>
+        />
       </section>
       <nav aria-label="Project links" className={styles.links}>
         <a
