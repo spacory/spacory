@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   applyInverseViewTransform,
+  snapMovedWallEndpoints,
   snapToGrid,
   snapWallPlacement,
 } from "./snap";
@@ -28,6 +29,34 @@ describe("snapWallPlacement", () => {
       x: 105,
       y: 305,
     });
+  });
+});
+
+describe("snapMovedWallEndpoints", () => {
+  it("ignores moving walls and avoids snapping a wall onto its own far end", () => {
+    const walls = [
+      {
+        id: "moving",
+        a: { x: 100, y: 100 },
+        b: { x: 300, y: 100 },
+        thickness: 10,
+      },
+      {
+        id: "stationary",
+        a: { x: 100, y: 100 },
+        b: { x: 100, y: 300 },
+        thickness: 10,
+      },
+    ];
+    const moving = [{ wallId: "moving", end: "b" }] as const;
+    const nearMovingEnd = { x: 303, y: 102 };
+    const nearFarEnd = { x: 104, y: 102 };
+    expect(snapMovedWallEndpoints(nearMovingEnd, walls, moving, 1)).toEqual(
+      nearMovingEnd,
+    );
+    expect(snapMovedWallEndpoints(nearFarEnd, walls, moving, 1)).toEqual(
+      nearFarEnd,
+    );
   });
 });
 

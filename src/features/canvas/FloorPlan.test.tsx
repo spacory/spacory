@@ -374,6 +374,39 @@ describe("FloorPlan touch gestures", () => {
   });
 
   it.each([
+    "selected wall end",
+    "junction",
+  ])("snaps a dragged %s to a nearby endpoint while bypassing the grid", (handle) => {
+    const plan = createInitialPlan();
+    plan.walls = [
+      wall(100, 100, 300, 100, "moving"),
+      wall(400, 107, 400, 320, "target"),
+    ];
+    if (handle === "junction")
+      plan.walls.push(wall(300, 100, 300, 320, "connected"));
+    setup({ tool: "select", plan });
+    if (handle === "selected wall end")
+      act(() => useApp.getState().selectWall("moving"));
+
+    down(1, 300, 100, { pointerType: "mouse" });
+    move(1, 396, 108, { pointerType: "mouse", altKey: true });
+    expect(walls()[0].b).toEqual({ x: 400, y: 107 });
+    move(1, 390, 108, { pointerType: "mouse", altKey: true });
+    expect(walls()[0].b).toEqual({ x: 390, y: 108 });
+    fireEvent(
+      canvas,
+      pointerEvent("pointerup", 1, 397, 110, {
+        pointerType: "mouse",
+        altKey: true,
+      }),
+    );
+    expect(walls()[0].b).toEqual({ x: 400, y: 107 });
+    expect(walls()[1]).toEqual(plan.walls[1]);
+    if (handle === "junction") expect(walls()[2].a).toEqual(walls()[0].b);
+    expect(loadPersistedHistory()?.past).toHaveLength(1);
+  });
+
+  it.each([
     { releaseAlt: false, endX: 248 },
     { releaseAlt: true, endX: 276 },
   ])("uses live Alt for the stair preview and Alt=$releaseAlt on release", ({

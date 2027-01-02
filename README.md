@@ -27,8 +27,9 @@ connected room structures.
 - 🧱 **Walls** — click-to-chain or drag to draw, with grid snapping and
   thickness presets (10 / 15 / 30 cm or 4½″ / 6½″ / 12″) and custom overall thickness.
   Hold Alt to bypass the grid while placing walls, openings, outlines, or stairs,
-  or while dragging grid-snapped geometry such as a wall junction. Wall endpoints
-  still snap together to close rooms when grid snapping is off or bypassed.
+  or while dragging grid-snapped geometry such as a wall junction. Wall ends
+  still snap to nearby endpoints during drawing and dragging when the grid is
+  off or bypassed, so you can close or reconnect rooms.
 - **Outlines** — choose **Outline** and click or tap to add grid-snapped
   points for features such as a rug, platform, terrace, or path. Return to
   the first point or choose **Close outline** to close the shape. Press Esc

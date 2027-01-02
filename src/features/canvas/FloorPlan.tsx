@@ -99,6 +99,7 @@ import {
 import {
   applyInverseViewTransform,
   snapGridOffset,
+  snapMovedWallEndpoints,
   snapToGrid,
   snapWallPlacement,
 } from "@geometry/snap";
@@ -475,7 +476,6 @@ export function FloorPlan() {
     ref: WallEndpointRef;
     startCoord: Point; // the endpoint's coordinate at grab time
     grabWorld: Point; // pointer world position at grab time
-    snap: boolean; // snap-to-grid on this drag
   }>(null);
 
   // Every contact currently down on the canvas, in canvas-local pixels, keyed by
@@ -985,15 +985,30 @@ export function FloorPlan() {
     ref: WallEndpointRef,
     startCoord: Point,
     grabWorld: Point,
-    snap: boolean,
   ) => {
-    setMovingEndpoint({
-      ref,
-      startCoord,
-      grabWorld,
-      snap: snap && gridSnapEnabled,
-    });
+    setMovingEndpoint({ ref, startCoord, grabWorld });
     useApp.getState().beginLiveDrag();
+  };
+
+  const moveEndpointDrag = (
+    { ref, startCoord, grabWorld }: NonNullable<typeof movingEndpoint>,
+    world: Point,
+    altKey: boolean,
+  ) => {
+    const state = useApp.getState();
+    if (!state.liveDragItems) return;
+    let target = startCoord;
+    if (!pointsEqual(world, grabWorld)) {
+      const raw = {
+        x: startCoord.x + (world.x - grabWorld.x),
+        y: startCoord.y + (world.y - grabWorld.y),
+      };
+      target =
+        gridSnapEnabled && !altKey
+          ? snapToGrid(raw, state.plan.meta.gridSize)
+          : snapMovedWallEndpoints(raw, state.plan.walls, [ref], view.scale);
+    }
+    state.moveWallEndpointLive(ref, target);
   };
 
   const moveJunctionDrag = (grab: Point, world: Point, altKey: boolean) => {
@@ -1002,11 +1017,20 @@ export function FloorPlan() {
       state;
     if (!state.liveDragItems || !start || !current) return;
     const delta = { x: world.x - grab.x, y: world.y - grab.y };
-    const offset =
-      gridSnapEnabled && !altKey
-        ? snapToGrid(delta, plan.meta.gridSize)
-        : delta;
-    const target = { x: start.x + offset.x, y: start.y + offset.y };
+    const useGrid = gridSnapEnabled && !altKey;
+    const offset = useGrid
+      ? snapToGrid(delta, state.plan.meta.gridSize)
+      : delta;
+    const raw = { x: start.x + offset.x, y: start.y + offset.y };
+    const target =
+      useGrid || pointsEqual(grab, world)
+        ? raw
+        : snapMovedWallEndpoints(
+            raw,
+            state.plan.walls,
+            state.selectedConnectionPointEndpoints,
+            view.scale,
+          );
     if (!pointsEqual(target, current))
       state.translateSelectedConnectionPointLive(
         target.x - current.x,
@@ -1483,12 +1507,7 @@ export function FloorPlan() {
           : 10;
         const end = selWall ? pickWallEndpoint(selWall, world, radius) : null;
         if (selWall && end) {
-          beginEndpointDrag(
-            { wallId: selWall.id, end },
-            selWall[end],
-            world,
-            !e.altKey,
-          );
+          beginEndpointDrag({ wallId: selWall.id, end }, selWall[end], world);
           return;
         }
       }
@@ -1507,7 +1526,7 @@ export function FloorPlan() {
             // Keep the OS/browser out of it (text selection, drag-start, the
             // macOS Ctrl+click menu) now that the gesture is ours.
             e.preventDefault();
-            beginEndpointDrag(pick.ref, wall[pick.ref.end], world, !e.altKey);
+            beginEndpointDrag(pick.ref, wall[pick.ref.end], world);
             return;
           }
         }
@@ -1760,18 +1779,7 @@ export function FloorPlan() {
     // from the grab anchors so the preview is drift-free even if a tick is
     // rejected by the zero-length guard.
     if (e.buttons === 1 && tool === "select" && movingEndpoint) {
-      const state = useApp.getState();
-      if (!state.liveDragItems) return;
-      let tx =
-        movingEndpoint.startCoord.x + (world.x - movingEndpoint.grabWorld.x);
-      let ty =
-        movingEndpoint.startCoord.y + (world.y - movingEndpoint.grabWorld.y);
-      if (movingEndpoint.snap && !e.altKey) {
-        const grid = plan.meta.gridSize;
-        tx = Math.round(tx / grid) * grid;
-        ty = Math.round(ty / grid) * grid;
-      }
-      state.moveWallEndpointLive(movingEndpoint.ref, { x: tx, y: ty });
+      moveEndpointDrag(movingEndpoint, world, e.altKey);
       return;
     }
 
@@ -2066,16 +2074,15 @@ export function FloorPlan() {
       return;
     }
     if (movingEndpoint) {
-      // Same live-drag-then-commit pattern; the endpoint's live coordinate tells
-      // us whether it actually moved (a rejected/no-op drag never committed).
-      const wall = plan.walls.find((w) => w.id === movingEndpoint.ref.wallId);
+      moveEndpointDrag(movingEndpoint, toWorld(e.clientX, e.clientY), e.altKey);
+      const state = useApp.getState();
+      const wall = state.plan.walls.find(
+        (w) => w.id === movingEndpoint.ref.wallId,
+      );
       const cur = wall?.[movingEndpoint.ref.end];
-      const moved =
-        !!cur &&
-        (cur.x !== movingEndpoint.startCoord.x ||
-          cur.y !== movingEndpoint.startCoord.y);
-      if (moved) useApp.getState().commitPlan();
-      else useApp.getState().endLiveDrag();
+      if (cur && !pointsEqual(cur, movingEndpoint.startCoord))
+        state.commitPlan();
+      else state.cancelLiveDrag();
       setMovingEndpoint(null);
       return;
     }
